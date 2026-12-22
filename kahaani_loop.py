@@ -45,19 +45,6 @@ IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 NOW_IST = datetime.datetime.now(IST)
 WEEKDAY = NOW_IST.weekday()
 
-LOCATIONS_POOL = [
-    "Kota coaching hostel room at 2 AM during power cut",
-    "Indian Railways 3AC coach midnight berth near foggy station",
-    "Delhi Mukherjee Nagar narrow PG stairwell with flickering tubelight",
-    "Empty metro last train compartment crossing Yamuna bridge at night",
-    "Old apartment elevator stuck between floor 7 and 8 in monsoon rain",
-    "Late-night highway dhaba washroom mirror in dense winter fog",
-    "College library basement reading room after closing bell",
-    "Small-town terrace water tank corner during 3 AM load-shedding",
-    "Night shift BPO empty office floor with one glowing monitor",
-    "Quiet Pune paying-guest balcony facing an empty opposite building",
-]
-
 
 def load_json(path: Path, default):
     if path.exists():
@@ -91,7 +78,7 @@ def gemini_json(prompt: str, temperature: float = 0.85) -> dict:
                 r = requests.post(url, json=payload, timeout=90)
                 if r.status_code != 200:
                     print(f"[warn] try {attempt} {model}: HTTP {r.status_code}")
-                    last_err = f"{model} HTTP {r.status_code}: {r.text[:200]}"
+                    last_err = f"{model} HTTP {r.status_code}"
                     continue
                 data = r.json()
                 txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -116,118 +103,134 @@ def determine_mode():
 
 
 def first_words(text: str, n: int = 3) -> list[str]:
-    clean = re.sub(r"[^\w\s]", "", text.lower())
-    return clean.split()[:n]
+    return re.sub(r"[^\w\s]", "", text.lower()).split()[:n]
+
+
+def validate_story(story: dict) -> list[str]:
+    errs = []
+    beats = story.get("beats", [])
+    if len(beats) != 8:
+        errs.append(f"Expected 8 beats, got {len(beats)}")
+        return errs
+
+    total_words = sum(len(b.get("hinglish_sub", "").split()) for b in beats)
+    if total_words < 50 or total_words > 98:
+        errs.append(f"Word count out of 30-35s range: {total_words} words")
+
+    obj_count = sum(1 for b in beats if str(b.get("shot_type", "")).upper() == "OBJECT")
+    if obj_count < 3:
+        errs.append(f"Need >=3 OBJECT shots, got {obj_count}")
+
+    b1_w = first_words(beats[0].get("hinglish_sub", ""), 3)
+    b8_w = first_words(beats[7].get("hinglish_sub", ""), 3)
+    if b1_w and b1_w == b8_w:
+        errs.append("Beat 8 repeats Beat 1 opening words")
+
+    banned = ["laash", "bhoot", "pret", "chudail", "haunted", "corpse", "ghost"]
+    full_txt = " ".join(b.get("hinglish_sub", "").lower() for b in beats)
+    for bw in banned:
+        if bw in full_txt:
+            errs.append(f"Banned cliche detected: {bw}")
+
+    return errs
 
 
 def build_story() -> dict:
     history = load_json(HISTORY_FILE, [])
-    recent_titles = [h.get("title", "") for h in history[-20:]]
-    recent_locs = [h.get("location", "") for h in history[-8:]]
-    avail_locs = [loc for loc in LOCATIONS_POOL if loc not in recent_locs] or LOCATIONS_POOL
-    chosen_loc = random.choice(avail_locs)
+    recent_30 = [
+        f"{h.get('setting', h.get('location', ''))} | {h.get('twist_type', h.get('title', ''))}"
+        for h in history[-30:]
+    ]
     mode, series = determine_mode()
 
-    mode_rule = (
-        "Standalone 8-beat self-contained psychological thriller loop (~36-42s total)."
+    mode_note = (
+        "Standalone 30-34s self-contained psychological loop."
         if mode == "standalone"
         else (
             "WEEKEND PART 1 of 2: Complete mini-loop that hooks into tomorrow's Part 2."
             if mode == "weekend_part1"
-            else f"WEEKEND PART 2 of 2 concluding: {json.dumps(series, ensure_ascii=False)}. Must loop seamlessly back into Part 1."
+            else f"WEEKEND PART 2 of 2 concluding: {json.dumps(series, ensure_ascii=False)}. Must loop smoothly back to Part 1's opening."
         )
     )
 
-    writer_prompt = f"""You are an elite Hindi psychological-thriller micro-drama director for Instagram Reels (@kahaaniloop).
-Setting: {chosen_loc}
-Mode: {mode_rule}
-Avoid repeating these recent stories: {recent_titles}
+    master_prompt = f"""You are a master Hinglish psychological micro-thriller writer for @kahaaniloop (2D anime Reels, Indian Gen Z).
+Mode: {mode_note}
 
-STRICT RULES:
-1. Exactly 8 beats (id 1 to 8). Total spoken Hindi script: 75 to 95 words total (9-12 words per beat).
-2. NATURAL SPOKEN HINDI ONLY:
-   - Write `hindi_line` in clean Devanagari Hindi (for crystal-clear TTS pronunciation) AND `hinglish_sub` in clean Roman Hinglish (exact same words).
-   - ZERO awkward English words like "Voice" inside Hindi narration (use "awaaz"). Zero bookish grammar like "phusphuraya kaha".
-3. TRUE SEAMLESS LOOP (CRITICAL):
-   - Beat 1 opens cleanly with a double meaning revealed after the twist.
-   - Beat 8 MUST end with a dangling Hindi connector flowing grammatically INTO Beat 1 WITHOUT repeating Beat 1's opening words.
-   - Example: Beat 8 ends: "...aur agle hi pal meri aankh khuli, kyunki" -> loops straight into Beat 1: "Raat ke do baje, bistar ke neeche se mera phone baj raha tha."
-   - NEVER repeat Beat 1's first 3 words inside Beat 8! ZERO outro/CTA.
-4. TWO FAIR-PLAY HIDDEN VISUAL CLUES placed naturally in Beat 2 and Beat 5.
-5. BEAT 7 IS THE SHOCKING TWIST REVEAL.
-6. SHOT VARIETY & ZERO AI FACE-MERGE (CRITICAL):
-   - Each beat MUST specify `shot_type`: `"OBJECT"` (pure environment/object close-up, NO character face) or `"CHARACTER"`.
-   - At least 3 beats MUST be `"OBJECT"` (especially Beat 2 clue, Beat 3/5 detail, and Beat 7 twist visual reveal).
-   - NEVER use front-facing character portrait twice in a row. Vary camera angles: wide room shot, over-the-shoulder, side profile, low-angle silhouette, top-down shot.
-   - `character_bible` MUST lock ONE exact eye color (dark brown eyes), hair, and outfit in <=18 words.
-   - Every `image_prompt` MUST be <=220 chars, describing concrete visuals only (zero text on screens, single phone max, never holding phone near mouth/face).
-7. `top_hook`: 3-5 punchy Roman Hinglish words (max 28 chars) for 0:00-0:04 top hook banner.
-8. `caption`: 1-line curiosity hook (<=105 chars) + newline + 4 niche hashtags (MAX 4).
-9. `pinned_comment`: 1 short natural Hinglish clue-debate question. NEVER use internal words like "Beat 2", "Beat 5", "scene 3".
+Write ONE original 30-34s story in exactly 8 beats (~3.5-4s each), 65 to 85 spoken words TOTAL.
+
+CORE RULES (NON-NEGOTIABLE):
+1. Beat 1: A startling, specific, relatable claim at 0:00 (e.g., "Aap galat seat pe so rahe ho." / "Koi roz raat meri Maggi kha raha hai." / "Do saal se wo har message padhta hai, reply nahi karta."). ZERO setup, weather, rain, or greetings.
+2. Setting: Everyday Indian life (3AC train, Delhi PG, Rajiv Chowk metro, Kota hostel, exam night, WhatsApp chat, college library, late-night cab, office shift). STRICTLY ZERO ghosts, corpses, gore, blood, self-harm, or haunted places.
+3. Plant 2 concrete, visible, fair-play clues between Beats 2-6.
+4. Beat 7: ONE sharp, logical, mind-bending reveal that completely flips what Beat 1 meant (makes viewers DM friends "bhai end dekh!" and re-watch from 0:00). No dreams or supernatural excuses.
+5. Beat 8: End mid-sentence on a dangling Hindi connector that flows grammatically INTO Beat 1 WITHOUT repeating Beat 1's opening words!
+6. FLAWLESS SPOKEN HINDI & SPELLING:
+   - Write `hindi_line` in 100% grammatically accurate Devanagari Hindi (check gender agreement like "मेरे फोन की", correct numbers "सातवीं" not "साठवीं", "कान" not "कण", "आकर" not "आकार") for crystal-clear TTS.
+   - Write `hinglish_sub` as exact matching natural spoken Roman Hinglish (short punchy lines, zero bookish words, zero vague filler like "kuch ajeeb kaha").
+7. VISUAL DISCIPLINE:
+   - Each beat has `shot_type`: `"OBJECT"` (pure object/environment close-up, ZERO character face) or `"CHARACTER"`.
+   - At least 3 beats MUST be `"OBJECT"` (including the 2 clues and/or Beat 7 reveal object).
+   - Never two consecutive face close-ups. Vary angles: wide shot, over-the-shoulder, side profile, silhouette, top-down.
+   - `character_bible`: Lock 1 exact eye color (dark brown eyes), hair, and outfit in <=16 words.
+   - Every `visual_prompt` <=200 chars, concrete visuals only, zero text/letters on screens, single phone max, never phone near mouth.
+8. `narrator_gender`: `"male"` or `"female"` matching the protagonist's Hindi verb endings.
+9. `top_hook`: 3-5 punchy Roman Hinglish words (max 26 chars) for 0:00-0:03.5 top banner.
+10. `caption`: 1-line curiosity hook (<=105 chars) + newline + 4 niche hashtags (MAX 4).
+11. `pinned_comment`: 1 short natural Hinglish clue-debate question. NEVER mention "Beat" or "scene number".
+12. Do NOT reuse settings or twist types from these recent episodes: {recent_30}
+
+Draft 3 ideas silently; pick the single sharpest, most surprising, fair-play one.
 
 Return ONLY valid JSON:
 {{
   "title": "Short Hinglish title",
-  "location": "{chosen_loc}",
+  "setting": "Specific Indian setting",
+  "twist_type": "Short 3-5 word twist category",
   "mode": "{mode}",
-  "top_hook": "2 BAJE KHUD KA CALL?",
-  "character_bible": "19yo Indian college boy, messy black hair, dark brown eyes, charcoal hoodie, slim build",
-  "clues": ["Clue 1 visible detail", "Clue 2 visible detail"],
-  "caption": "Hook line\\n\\n#KahaaniLoop #AnimeThriller #HindiThriller #HorrorReels",
-  "pinned_comment": "Natural Hinglish debate question without beat numbers",
+  "narrator_gender": "male",
+  "top_hook": "GALAT SEAT PE KAUN?",
+  "character_bible": "20yo Indian college girl, messy dark ponytail, dark brown eyes, olive hoodie",
+  "clues": ["Visible clue 1", "Visible clue 2"],
+  "loop_sentence": "Beat 8 ending + Beat 1 opening read as one sentence",
+  "caption": "Hook line\\n\\n#KahaaniLoop #AnimeThriller #HindiStories #PlotTwist",
+  "pinned_comment": "Natural Hinglish clue debate question",
   "beats": [
     {{
       "id": 1,
       "shot_type": "CHARACTER",
-      "emotion": "calm uneasy late-night tone",
-      "hindi_line": "Pure spoken Devanagari Hindi sentence",
-      "hinglish_sub": "Exact matching Roman Hinglish sentence",
-      "image_prompt": "Wide shot of dark hostel room..."
+      "hindi_line": "Pure Devanagari Hindi (8-11 words)",
+      "hinglish_sub": "Exact matching Roman Hinglish",
+      "visual_prompt": "Concrete 2D anime shot description <=200 chars"
     }}
   ]
 }}"""
 
-    draft = gemini_json(writer_prompt, temperature=0.9)
-
-    critic_prompt = f"""You are a ruthless script & visual QA editor. Fix EVERY flaw in this JSON before production:
+    for attempt in range(1, 4):
+        draft = gemini_json(master_prompt, temperature=0.88)
+        critic_prompt = f"""You are a ruthless Kahaani Loop script & visual QA editor. Audit and polish this JSON:
 {json.dumps(draft, ensure_ascii=False)}
 
-CHECK & FIX ALL 6 ITEMS:
-1. LOOP CHECK: Read Beat 8 immediately followed by Beat 1. They must form ONE smooth Hindi sentence with ZERO repeated opening words. If Beat 8 repeats Beat 1's opening, REWRITE Beat 8 to end on a clean connector leading into Beat 1.
-2. NATURAL HINDI: Remove awkward phrasing or unnecessary English words in `hindi_line`. Ensure `hinglish_sub` matches `hindi_line` word-for-word.
-3. SHOT VARIETY: Verify at least 3 beats have `shot_type: "OBJECT"` (especially Beat 2 clue, Beat 3/5 detail, and Beat 7 twist visual). Ensure Beat 7 visually SHOWS the twist clearly.
-4. ZERO GLITCH PROMPTS: No prompt puts a phone near a face/mouth or shows two phones. Keep every `image_prompt` <=220 chars, zero on-screen readable text.
-5. PINNED COMMENT: Must NOT contain the word "Beat" or "beat" anywhere.
-6. WORD COUNT: Each beat 8-13 words so total reel stays 35-44 seconds.
+FIX ALL ISSUES:
+1. LOOP CHECK: Beat 8 + Beat 1 MUST read as ONE smooth grammatical Hindi sentence with ZERO repeated opening words.
+2. CLICHE CHECK: Zero ghosts, corpses, blood, or vague lines ("kuch ajeeb kaha"). Twist must be 100% logical and flip Beat 1's meaning.
+3. HINDI SPELLING & GENDER: Verify Devanagari `hindi_line` matches `narrator_gender` and has zero typos ("सातवीं", "कान", "आकर", "मेरे फोन की"). `hinglish_sub` must match word-for-word.
+4. VISUALS: >=3 beats have `shot_type: "OBJECT"`. Every `visual_prompt` literally matches what `hinglish_sub` describes. Keep <=200 chars, zero readable text on screens.
+5. PINNED COMMENT: Zero mention of "Beat" or "scene".
+6. TOTAL WORDS: Keep 65-85 words across 8 beats for tight 30-35s pacing.
 
 Return ONLY the corrected JSON with the exact same schema."""
 
-    story = gemini_json(critic_prompt, temperature=0.45)
+        story = gemini_json(critic_prompt, temperature=0.4)
+        errs = validate_story(story)
+        if not errs:
+            pc = story.get("pinned_comment", "")
+            if re.search(r"\bbeat\s*\d+|\bscene\s*\d+", pc, flags=re.I):
+                story["pinned_comment"] = "Shuru ke 10 second dobara dekho — dono clues wahi the. Kisne pehli baar mein pakde?"
+            print(f"[ok] Story passed all validators on try {attempt}: {story['title']}")
+            return story
+        print(f"[warn] Story try {attempt} failed validation: {errs}")
 
-    beats = story.get("beats", [])
-    if len(beats) != 8:
-        raise ValueError(f"Expected 8 beats, got {len(beats)}")
-
-    pc = story.get("pinned_comment", "")
-    if re.search(r"\bbeat\s*\d+", pc, flags=re.I):
-        story["pinned_comment"] = "Video dobara dekho — shuru aur beech mein 2 bade clues chhipe the. Kisne pakde?"
-
-    b1_start = first_words(beats[0]["hinglish_sub"], 3)
-    b8_start = first_words(beats[7]["hinglish_sub"], 3)
-    if b1_start and b1_start == b8_start:
-        print("[warn] Beat 8 repeated Beat 1 opening — auto-repairing Beat 8 connector")
-        repair = gemini_json(
-            f"Rewrite ONLY Beat 8 so it ends with a dangling Hindi connector flowing directly into Beat 1 WITHOUT repeating Beat 1's opening words.\n"
-            f"Beat 1: {beats[0]['hindi_line']} ({beats[0]['hinglish_sub']})\n"
-            f"Beat 7: {beats[6]['hindi_line']}\n"
-            f"Old Beat 8: {beats[7]['hindi_line']}\n"
-            f'Return JSON: {{"hindi_line": "...", "hinglish_sub": "..."}}',
-            temperature=0.3,
-        )
-        beats[7]["hindi_line"] = repair["hindi_line"]
-        beats[7]["hinglish_sub"] = repair["hinglish_sub"]
-
-    return story
+    raise RuntimeError(f"Story failed validation after 3 tries: {errs}")
 
 
 def ffprobe_duration(path: Path) -> float:
@@ -255,8 +258,8 @@ def trim_silence_wav(src: Path, dst: Path):
             "-i",
             str(src),
             "-af",
-            "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB,"
-            "areverse,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB,areverse,"
+            "silenceremove=start_periods=1:start_duration=0.04:start_threshold=-42dB,"
+            "areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-42dB,areverse,"
             "aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo",
             str(dst),
         ],
@@ -266,44 +269,40 @@ def trim_silence_wav(src: Path, dst: Path):
     )
 
 
-def gemini_tts_line(hindi_text: str, style_hint: str, out_wav: Path) -> bool:
+def gemini_tts_line(hindi_text: str, voice_name: str, out_wav: Path) -> bool:
     clean_text = hindi_text.strip()
     word_count = max(1, len(clean_text.split()))
-    max_sane_sec = max(4.2, word_count * 0.72 + 2.2)
+    max_sane_sec = max(4.5, word_count * 0.85 + 2.5)
 
     for model in TTS_MODELS:
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent?key={GEMINI_API_KEY}"
         )
-        part_variants = [
-            {
-                "text": clean_text,
-                "speechMetadata": {
-                    "style": f"natural late-night Hindi thriller narration, {style_hint}"
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}
                 },
             },
-            {"text": clean_text},
-        ]
-        for part in part_variants:
-            payload = {
-                "contents": [{"role": "user", "parts": [part]}],
-                "generationConfig": {
-                    "responseModalities": ["AUDIO"],
-                    "speechConfig": {
-                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Charon"}}
-                    },
-                },
-            }
+        }
+        for attempt in range(1, 3):
             try:
                 r = requests.post(url, json=payload, timeout=75)
-                if r.status_code != 200:
+                if r.status_code == 429:
+                    print(f"[warn] TTS {model} 429 rate-limit, waiting 10s...")
+                    time.sleep(10)
                     continue
+                if r.status_code != 200:
+                    print(f"[warn] TTS {model} HTTP {r.status_code}: {r.text[:160]}")
+                    break
                 data = r.json()
                 parts = data["candidates"][0]["content"]["parts"]
                 inline = next((p["inlineData"] for p in parts if "inlineData" in p), None)
                 if not inline:
-                    continue
+                    break
                 pcm = base64.b64decode(inline["data"])
                 raw_wav = out_wav.with_suffix(".raw.wav")
                 with wave.open(str(raw_wav), "wb") as wf:
@@ -313,56 +312,59 @@ def gemini_tts_line(hindi_text: str, style_hint: str, out_wav: Path) -> bool:
                     wf.writeframes(pcm)
                 trim_silence_wav(raw_wav, out_wav)
                 dur = ffprobe_duration(out_wav)
-                if 1.0 <= dur <= max_sane_sec:
-                    print(f"[ok] TTS {model} ({dur:.2f}s for {word_count}w)")
+                if 0.8 <= dur <= max_sane_sec:
+                    print(f"[ok] Gemini TTS {model}/{voice_name} ({dur:.2f}s for {word_count}w)")
+                    time.sleep(4.0)
                     return True
-                print(f"[warn] TTS sanity reject: {dur:.2f}s > {max_sane_sec:.2f}s max")
+                print(f"[warn] TTS sanity reject: {dur:.2f}s > {max_sane_sec:.2f}s")
             except Exception as e:
                 print(f"[warn] TTS {model} err: {e}")
+                time.sleep(4)
     return False
 
 
-async def _edge_tts_async(text: str, mp3_path: Path):
+async def _edge_tts_async(text: str, gender: str, mp3_path: Path):
     import edge_tts
 
-    comm = edge_tts.Communicate(text, voice="hi-IN-MadhurNeural", rate="-3%", pitch="-4Hz")
+    voice = "hi-IN-SwaraNeural" if gender == "female" else "hi-IN-MadhurNeural"
+    comm = edge_tts.Communicate(text, voice=voice, rate="+2%", pitch="-2Hz")
     await comm.save(str(mp3_path))
 
 
-def synth_beat_audio(beat: dict, idx: int) -> tuple[Path, float]:
+def synth_beat_audio(beat: dict, gender: str, idx: int) -> tuple[Path, float]:
     out_wav = WORKDIR / f"beat_{idx:02d}.wav"
     text = beat["hindi_line"].strip()
-    emotion = beat.get("emotion", "tense whisper")
+    voice_name = "Kore" if gender == "female" else "Charon"
 
-    if not gemini_tts_line(text, emotion, out_wav):
-        print(f"[fallback] Beat {idx} using edge-tts hi-IN-MadhurNeural")
+    if not gemini_tts_line(text, voice_name, out_wav):
+        print(f"[fallback] Beat {idx} using edge-tts ({gender})")
         mp3 = WORKDIR / f"beat_{idx:02d}.mp3"
-        asyncio.run(_edge_tts_async(text, mp3))
+        asyncio.run(_edge_tts_async(text, gender, mp3))
         trim_silence_wav(mp3, out_wav)
 
-    dur = ffprobe_duration(out_wav)
-    return out_wav, dur
+    return out_wav, ffprobe_duration(out_wav)
 
 
 def generate_scene_image(beat: dict, char_bible: str, episode_seed: int, out_jpg: Path, idx: int):
     shot_type = beat.get("shot_type", "CHARACTER").upper()
-    scene_desc = beat["image_prompt"].strip()[:220]
+    scene_desc = beat.get("visual_prompt", "").strip()[:210]
 
     style_core = (
-        "modern theatrical 2D Japanese anime psychological thriller still, "
-        "crisp cel-shading, moody deep midnight shadows, subtle film grain, "
-        "cinematic composition, no text, no subtitles, no watermarks"
+        "modern theatrical 2D Japanese anime psychological drama still, "
+        "Makoto Shinkai and Erased lighting, crisp cel-shading, moody realistic Indian urban night colors, "
+        "cinematic framing, no text, no subtitles, no watermarks, "
+        "no hearts, no sparkles, no glowing particles, no romance effects"
     )
 
     if shot_type == "OBJECT":
         full_prompt = (
-            f"{scene_desc}. Atmospheric close-up or environment shot, no portrait face. "
+            f"{scene_desc}. Detailed atmospheric close-up or environment shot, no character portrait face. "
             f"{style_core}"
         )
     else:
         full_prompt = (
             f"{scene_desc}. Character: {char_bible}. "
-            f"Clean anatomy, single device only if shown, never covering face. {style_core}"
+            f"Clean human anatomy, single device max if shown, never covering face. {style_core}"
         )
 
     encoded = urllib.parse.quote(full_prompt[:460], safe="")
@@ -413,9 +415,9 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Hook,DejaVu Sans,58,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,1.5,0,1,4,2,8,80,80,290,1
-Style: Body,DejaVu Sans,62,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0.5,0,1,4.5,2,2,90,150,520,1
-Style: Twist,DejaVu Sans,68,&H001CD2FF,&H000000FF,&H00000000,&H90000000,1,0,0,0,100,100,1.0,0,1,5,2,2,90,150,520,1
+Style: Hook,DejaVu Sans,52,&H001CD2FF,&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,1.2,0,1,4,2,8,80,80,255,1
+Style: Body,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0.5,0,1,4.5,2,2,90,150,515,1
+Style: Twist,DejaVu Sans,66,&H001CD2FF,&H000000FF,&H00000000,&H90000000,1,0,0,0,100,100,0.8,0,1,5,2,2,90,150,515,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -424,9 +426,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     top_hook = story.get("top_hook", "").strip().upper()
     if top_hook:
-        hook_end = min(4.2, timeline[0]["end"])
+        hook_end = min(3.6, timeline[0]["end"])
         lines.append(
-            f"Dialogue: 1,0:00:00.00,{fmt_ass_time(hook_end)},Hook,,0,0,0,,{{\\fad(120,250)}}{top_hook}"
+            f"Dialogue: 1,0:00:00.00,{fmt_ass_time(hook_end)},Hook,,0,0,0,,{{\\fad(100,220)}}{top_hook}"
         )
 
     for item in timeline:
@@ -434,7 +436,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if not words:
             continue
         chunks = [" ".join(words[i : i + 3]) for i in range(0, len(words), 3)]
-        span = max(0.4, item["speak_end"] - item["speak_start"])
+        span = max(0.35, item["speak_end"] - item["speak_start"])
         total_chars = sum(len(c) for c in chunks) or 1
         cur = item["speak_start"]
         style = "Twist" if item["id"] == 7 else "Body"
@@ -442,7 +444,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             c_dur = span * (len(chunk) / total_chars)
             nxt = item["speak_end"] if idx_c == len(chunks) - 1 else cur + c_dur
             lines.append(
-                f"Dialogue: 0,{fmt_ass_time(cur)},{fmt_ass_time(nxt)},{style},,0,0,0,,{{\\fad(50,50)}}{chunk}"
+                f"Dialogue: 0,{fmt_ass_time(cur)},{fmt_ass_time(nxt)},{style},,0,0,0,,{{\\fad(45,45)}}{chunk}"
             )
             cur = nxt
 
@@ -455,34 +457,34 @@ def render_beat_clip(img_path: Path, dur: float, beat_id: int, out_mp4: Path):
         zp = (
             f"scale=2160:-1,"
             f"zoompan=z='min(1.22,1.03+0.19*(on/{frames}))':"
-            f"x='iw/2-(iw/zoom/2)+if(lt(on,18),sin(on*1.9)*14,0)':"
-            f"y='ih/2-(ih/zoom/2)+if(lt(on,18),cos(on*2.3)*10,0)':"
+            f"x='iw/2-(iw/zoom/2)+if(lt(on,15),sin(on*1.9)*12,0)':"
+            f"y='ih/2-(ih/zoom/2)+if(lt(on,15),cos(on*2.3)*8,0)':"
             f"d={frames}:s={W}x{H}:fps={FPS}"
         )
     elif beat_id % 3 == 1:
         zp = (
             f"scale=2160:-1,"
-            f"zoompan=z='1.0+0.14*(on/{frames})':"
+            f"zoompan=z='1.0+0.15*(on/{frames})':"
             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
             f"d={frames}:s={W}x{H}:fps={FPS}"
         )
     elif beat_id % 3 == 2:
         zp = (
             f"scale=2160:-1,"
-            f"zoompan=z='1.14-0.12*(on/{frames})':"
+            f"zoompan=z='1.15-0.13*(on/{frames})':"
             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
             f"d={frames}:s={W}x{H}:fps={FPS}"
         )
     else:
         zp = (
             f"scale=2160:-1,"
-            f"zoompan=z='1.12':"
-            f"x='(iw-iw/zoom)*0.25+(iw-iw/zoom)*0.5*(on/{frames})':"
+            f"zoompan=z='1.13':"
+            f"x='(iw-iw/zoom)*0.22+(iw-iw/zoom)*0.56*(on/{frames})':"
             f"y='ih/2-(ih/zoom/2)':"
             f"d={frames}:s={W}x{H}:fps={FPS}"
         )
 
-    vf = f"{zp},vignette=PI/4.5,noise=alls=4:allf=u,format=yuv420p"
+    vf = f"{zp},vignette=PI/4.8,noise=alls=4:allf=u,format=yuv420p"
     subprocess.run(
         [
             "ffmpeg",
@@ -515,6 +517,7 @@ def render_beat_clip(img_path: Path, dur: float, beat_id: int, out_mp4: Path):
 def render_video(story: dict) -> tuple[Path, Path, float]:
     episode_seed = random.randint(10000, 999999)
     char_bible = story["character_bible"]
+    gender = str(story.get("narrator_gender", "male")).lower()
 
     timeline = []
     voice_clips = []
@@ -526,10 +529,10 @@ def render_video(story: dict) -> tuple[Path, Path, float]:
     for i, beat in enumerate(story["beats"], start=1):
         img_path = WORKDIR / f"scene_{i:02d}.jpg"
         generate_scene_image(beat, char_bible, episode_seed, img_path, i)
-        wav_path, speech_dur = synth_beat_audio(beat, i)
+        wav_path, speech_dur = synth_beat_audio(beat, gender, i)
 
-        pre_pad = 0.35 if i == 7 else 0.06
-        post_pad = 0.08 if i == 8 else 0.14
+        pre_pad = 0.30 if i == 7 else 0.05
+        post_pad = 0.06 if i == 8 else 0.11
         clip_dur = pre_pad + speech_dur + post_pad
 
         if i == 7:
@@ -601,23 +604,23 @@ def render_video(story: dict) -> tuple[Path, Path, float]:
     bed_wav = WORKDIR / "bed.wav"
     s0 = max(0.0, silence_drop_start)
     s1 = max(s0 + 0.05, twist_hit_time)
-    fade_out_start = max(0.0, total_dur - 0.14)
+    fade_out_start = max(0.0, total_dur - 0.12)
 
     filter_complex = (
-        f"aevalsrc='0.14*sin(2*PI*48*t)+0.08*sin(2*PI*72*t)':s=48000:d={total_dur:.3f},"
-        f"lowpass=f=140[drone];"
-        f"aevalsrc='0.24*sin(2*PI*54*t)*(exp(-18*mod(t,0.95))+0.55*exp(-18*mod(t+0.72,0.95)))':s=48000:d={total_dur:.3f},"
+        f"aevalsrc='0.12*sin(2*PI*52*t)+0.07*sin(2*PI*78*t)':s=48000:d={total_dur:.3f},"
+        f"lowpass=f=145[drone];"
+        f"aevalsrc='0.18*sin(2*PI*56*t)*(exp(-18*mod(t,0.92))+0.50*exp(-18*mod(t+0.70,0.92)))':s=48000:d={total_dur:.3f},"
         f"lowpass=f=125[hb];"
         f"[drone][hb]amix=inputs=2:normalize=0,"
-        f"volume='if(between(t,{s0:.3f},{s1:.3f}),0,0.42)':eval=frame[bed_main];"
-        f"aevalsrc='0.70*sin(2*PI*44*t)*exp(-3.4*t)':s=48000:d=1.4,"
-        f"lowpass=f=105,adelay={int(round(s1*1000))}|{int(round(s1*1000))},"
+        f"volume='if(between(t,{s0:.3f},{s1:.3f}),0,0.38)':eval=frame[bed_main];"
+        f"aevalsrc='0.65*sin(2*PI*46*t)*exp(-3.6*t)':s=48000:d=1.3,"
+        f"lowpass=f=110,adelay={int(round(s1*1000))}|{int(round(s1*1000))},"
         f"apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[boom];"
         f"[bed_main][boom]amix=inputs=2:normalize=0,aformat=channel_layouts=stereo[bg];"
         f"[0:a]loudnorm=I=-15:TP=-1.5:LRA=9,asplit=2[v_sc][v_mix];"
-        f"[bg][v_sc]sidechaincompress=threshold=0.04:ratio=5:attack=15:release=220[bg_duck];"
+        f"[bg][v_sc]sidechaincompress=threshold=0.04:ratio=5:attack=15:release=200[bg_duck];"
         f"[v_mix][bg_duck]amix=inputs=2:normalize=0,"
-        f"afade=t=in:st=0:d=0.05,afade=t=out:st={fade_out_start:.3f}:d=0.12,"
+        f"afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out_start:.3f}:d=0.10,"
         f"alimiter=limit=0.95[outa]"
     )
 
@@ -686,14 +689,14 @@ def render_video(story: dict) -> tuple[Path, Path, float]:
     im = Image.open(WORKDIR / "scene_01.jpg").convert("RGB")
     draw = ImageDraw.Draw(im)
     try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 72)
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 68)
     except Exception:
         font = ImageFont.load_default()
     title_txt = story.get("top_hook", story["title"]).upper()
     bbox = draw.textbbox((0, 0), title_txt, font=font)
     tw = bbox[2] - bbox[0]
     tx = max(40, (W - tw) // 2)
-    ty = 340
+    ty = 310
     for ox in (-4, 0, 4):
         for oy in (-4, 0, 4):
             draw.text((tx + ox, ty + oy), title_txt, font=font, fill=(0, 0, 0))
@@ -725,7 +728,11 @@ def send_telegram(mp4_path: Path, cover_path: Path, story: dict, dur: float):
     base = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
     _tg_post(
         f"{base}/sendVideo",
-        {"chat_id": TELEGRAM_CHAT_ID, "caption": f"🎬 {story['title']} ({dur:.1f}s) | {story['mode']}", "supports_streaming": "true"},
+        {
+            "chat_id": TELEGRAM_CHAT_ID,
+            "caption": f"🎬 {story['title']} ({dur:.1f}s) | {story['mode']}",
+            "supports_streaming": "true",
+        },
         ("video", mp4_path),
         timeout=180,
     )
@@ -739,7 +746,7 @@ def send_telegram(mp4_path: Path, cover_path: Path, story: dict, dur: float):
     b8 = story["beats"][7]["hinglish_sub"]
     clues = "\n".join(f"• {c}" for c in story.get("clues", []))
     kit = (
-        f"🔁 [KAHAANI LOOP v4 — COPY-PASTE KIT]\n\n"
+        f"🔁 [KAHAANI LOOP v5 — COPY-PASTE KIT]\n\n"
         f"🔄 Loop QA:\n• End -> {b8}\n• 0:00 -> {b1}\n\n"
         f"🕵️ Hidden Clues:\n{clues}\n\n"
         f"📋 INSTAGRAM CAPTION:\n{story['caption']}\n\n"
@@ -755,7 +762,8 @@ def update_state(story: dict):
         {
             "date": NOW_IST.strftime("%Y-%m-%d"),
             "title": story["title"],
-            "location": story["location"],
+            "setting": story.get("setting", ""),
+            "twist_type": story.get("twist_type", ""),
             "mode": story["mode"],
         }
     )
@@ -767,7 +775,7 @@ def update_state(story: dict):
             {
                 "active": True,
                 "title": story["title"],
-                "location": story["location"],
+                "setting": story.get("setting", ""),
                 "character_bible": story["character_bible"],
                 "beat1": story["beats"][0]["hinglish_sub"],
                 "beat8": story["beats"][7]["hinglish_sub"],
@@ -778,7 +786,7 @@ def update_state(story: dict):
 
 
 def main():
-    print(f"=== Kahaani Loop v4 | {NOW_IST.strftime('%Y-%m-%d %H:%M IST')} ===")
+    print(f"=== Kahaani Loop v5 | {NOW_IST.strftime('%Y-%m-%d %H:%M IST')} ===")
     story = build_story()
     mp4, cover, dur = render_video(story)
     send_telegram(mp4, cover, story, dur)
