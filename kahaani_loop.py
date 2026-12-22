@@ -57,8 +57,8 @@ You are the lead showrunner for 'Kahaani Loop' (@kahaaniloop), an Indian Hindi p
 Today is {NOW_IST.strftime('%Y-%m-%d')} ({WEEKDAY}). Mode: {mode}.
 
 RULES (STRICT):
-1. Genre: Hyper-local Indian psychological / time-loop / eerie-reality micro-thriller (e.g., hostel room, late-night Indian train, WhatsApp/call glitch, PG flatmate secret, CCTV/mirror anomaly, exam night). NO cliché haunted bungalow, NO Pink Elephant/Stroop tricks, NO boring moral lessons.
-2. Language: Natural, gripping spoken Hinglish/Hindi in Devanagari OR clean Roman-Hindi (prefer Devanagari for crisp Hindi TTS pronunciation) — 75 to 95 spoken words total (~35 to 42 seconds when narrated).
+1. Genre: Hyper-local Indian psychological / time-loop / eerie-reality micro-thriller (e.g., hostel room, late-night Indian train, WhatsApp/call glitch, PG flatmate secret, CCTV/mirror anomaly, exam night). NO cliche haunted bungalow, NO Pink Elephant/Stroop tricks, NO boring moral lessons.
+2. Language: Natural, gripping spoken Hinglish/Hindi in Devanagari (for crisp Hindi TTS pronunciation) — 75 to 95 spoken words total (~35 to 42 seconds when narrated).
 3. SEAMLESS LOOP MECHANIC (CRITICAL):
    - Line 1 (0:00) MUST have a double meaning: sounds normal at 0:02, hits with a chilling new meaning after the twist.
    - Plant 1 subtle, fair-play hidden visual/audio clue in beat 1 or 2.
@@ -142,19 +142,15 @@ def generate_tts(full_text: str, out_wav: Path) -> None:
         else:
             print(f"[warn] TTS {m} failed: {r.status_code} {r.text[:160]}")
 
-    # Fallback: Microsoft Edge TTS (free, crisp Hindi neural voice)
     mp3_path = out_wav.with_suffix(".mp3")
     subprocess.run(
         [
             "edge-tts",
-            "--voice",
-            "hi-IN-MadhurNeural",
+            "--voice", "hi-IN-MadhurNeural",
             "--rate=-4%",
             "--pitch=-2Hz",
-            "--text",
-            full_text,
-            "--write-media",
-            str(mp3_path),
+            "--text", full_text,
+            "--write-media", str(mp3_path),
         ],
         check=True,
     )
@@ -190,7 +186,6 @@ def generate_scene_image(prompt: str, out_png: Path) -> None:
                     return
         print(f"[warn] image model {m} failed: {r.status_code}")
 
-    # Fallback: Pollinations Flux
     enc = urllib.parse.quote(full_prompt)
     url = f"https://image.pollinations.ai/prompt/{enc}?width=1080&height=1920&nologo=true&model=flux"
     r = requests.get(url, timeout=120)
@@ -213,13 +208,9 @@ def fit_vertical(img_path: Path) -> None:
 def get_duration(path: Path) -> float:
     out = subprocess.check_output(
         [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
             str(path),
         ]
     )
@@ -266,7 +257,6 @@ def render_video(story: dict) -> Path:
     clean_wav = WORK / "voice.wav"
     generate_tts(full_hindi, raw_wav)
 
-    # Trim silence at start & end for a tight seamless loop
     subprocess.run(
         [
             "ffmpeg", "-y", "-i", str(raw_wav),
@@ -278,7 +268,6 @@ def render_video(story: dict) -> Path:
     total_dur = get_duration(clean_wav)
     print(f"[ok] Clean voice duration: {total_dur:.2f}s")
 
-    # Allocate per-scene duration proportional to word count
     weights = [max(4, len(b["spoken_hindi"].split())) for b in story["beats"]]
     w_sum = sum(weights)
     durations = [total_dur * (w / w_sum) for w in weights]
@@ -317,7 +306,6 @@ def render_video(story: dict) -> Path:
         check=True,
     )
 
-    # Synthesize seamless dark thriller drone BGM (no resolving end chord)
     bgm_wav = WORK / "bgm.wav"
     subprocess.run(
         [
@@ -375,8 +363,8 @@ def send_telegram(video_path: Path, story: dict) -> None:
     kit = (
         f"🔁 <b>[KAHAANI LOOP — COPY-PASTE KIT]</b>\n\n"
         f"🔄 <b>Loop Check:</b>\n"
-        f"• 0:00 → {esc(story['opening_line_00'])}\n"
-        f"• End → {esc(story['closing_bridge_line'])}\n\n"
+        f"• 0:00 -> {esc(story['opening_line_00'])}\n"
+        f"• End -> {esc(story['closing_bridge_line'])}\n\n"
         f"🕵️ <b>Hidden Clue:</b> {esc(story['hidden_clue'])}\n\n"
         f"📋 <b>INSTAGRAM CAPTION (Tap to copy):</b>\n"
         f"<pre>{esc(story['instagram_caption'])}</pre>\n\n"
@@ -396,4 +384,3 @@ if __name__ == "__main__":
     story = generate_story()
     mp4 = render_video(story)
     send_telegram(mp4, story)
-    
