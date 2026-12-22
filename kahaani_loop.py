@@ -42,7 +42,14 @@ def save_json(path: Path, data) -> None:
 
 
 def gemini_json(prompt: str, temp: float = 0.92) -> dict:
-    models = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    models = [
+        "gemini-helium",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+    ]
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -50,15 +57,21 @@ def gemini_json(prompt: str, temp: float = 0.92) -> dict:
             "responseMimeType": "application/json",
         },
     }
-    for m in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={GEMINI_KEY}"
-        r = requests.post(url, headers=HEADERS, json=payload, timeout=120)
-        if r.status_code == 200:
-            txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            txt = re.sub(r"^```json\s*|\s*```$", "", txt.strip())
-            return json.loads(txt)
-        print(f"[warn] text model {m} failed: {r.status_code} {r.text[:180]}")
-    raise RuntimeError("All Gemini text models failed.")
+    for attempt in range(3):
+        for m in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={GEMINI_KEY}"
+            try:
+                r = requests.post(url, headers=HEADERS, json=payload, timeout=120)
+                if r.status_code == 200:
+                    txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    txt = re.sub(r"^```json\s*|\s*```$", "", txt.strip())
+                    print(f"[ok] JSON generated via {m}")
+                    return json.loads(txt)
+                print(f"[warn] attempt {attempt+1} {m} failed: {r.status_code}")
+            except Exception as e:
+                print(f"[warn] attempt {attempt+1} {m} err: {e}")
+        time.sleep(8 * (attempt + 1))
+    raise RuntimeError("All Gemini text models failed after retries.")
 
 
 def generate_and_critique_story() -> dict:
