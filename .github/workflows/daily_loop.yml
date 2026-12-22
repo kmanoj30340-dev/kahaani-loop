@@ -28,9 +28,10 @@ jobs:
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           pip install --quiet requests pillow edge-tts
 
-      - name: Run Kahaani Loop v2 Cinema Engine
+      - name: Run Kahaani Loop v3 APEX Cinema Engine
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python kahaani_loop.py
