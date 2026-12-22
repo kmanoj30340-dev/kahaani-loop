@@ -13,7 +13,7 @@ import urllib.parse
 from pathlib import Path
 
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
 POLLINATIONS_API_KEY = os.environ.get("POLLINATIONS_API_KEY", "").strip()
@@ -23,7 +23,6 @@ TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip()
 WORKDIR = Path("work")
 WORKDIR.mkdir(exist_ok=True)
 HISTORY_FILE = Path("history.json")
-SERIES_FILE = Path("series_state.json")
 
 TEXT_MODELS = [
     "gemini-3.5-flash-lite",
@@ -32,7 +31,6 @@ TEXT_MODELS = [
     "gemini-3.5-flash",
     "gemini-helium",
 ]
-
 TTS_MODELS = [
     "gemini-3.8-flash-lite-tts",
     "gemini-2.5-flash-preview-tts",
@@ -43,7 +41,72 @@ IMG_W, IMG_H = 768, 1344
 
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 NOW_IST = datetime.datetime.now(IST)
-WEEKDAY = NOW_IST.weekday()
+
+WEEK1_PREMISES = [
+    {
+        "title": "Block",
+        "card_type": "chat",
+        "hook": "Papa ne mujhe block kar diya.",
+        "twist": "No DP, single tick: Papa sold his phone to pay her hostel fee.",
+        "loop_hint": "Ab chhupke unke phone ke paise jod rahi hoon, sabko yeh bolke ki…",
+        "narrator_gender": "female",
+        "setting": "Kota hostel room + WhatsApp chat",
+    },
+    {
+        "title": "Alarm",
+        "card_type": "lockscreen",
+        "hook": "Roommate mera alarm band karti hai.",
+        "twist": "It's her job-interview alarm. The 'company' took 15,000 from the roommate last year.",
+        "loop_hint": "Uski purani receipt dekhi, tab samajh aaya kyun meri…",
+        "narrator_gender": "female",
+        "setting": "PG bedroom morning + Phone lockscreen",
+    },
+    {
+        "title": "Ulta Chor",
+        "card_type": "cctv",
+        "hook": "Chor humari dukaan mein paise rakhta hai.",
+        "twist": "It's her older brother secretly returning money a fired worker was blamed for stealing.",
+        "loop_hint": "Aur bhai sabke saamne hairan hoke kehta hai ki…",
+        "narrator_gender": "female",
+        "setting": "Small town family shop night + CCTV footage",
+    },
+    {
+        "title": "Cancelled",
+        "card_type": "ticket",
+        "hook": "Dost ne meri ticket cancel kar di.",
+        "twist": "Her parents are secretly already on their way to surprise her in Kota.",
+        "loop_hint": "Darwaze pe Mummy dikhi, tab samjha kyun mere…",
+        "narrator_gender": "female",
+        "setting": "Hostel packing evening + Train ticket",
+    },
+    {
+        "title": "2 AM",
+        "card_type": "chat",
+        "hook": "Raat do baje Mummy online kyun hain?",
+        "twist": "She's secretly studying for her Class 10 open-school exam.",
+        "loop_hint": "Jis din result aaya, us din pata chala ki…",
+        "narrator_gender": "male",
+        "setting": "Late-night home bedroom + WhatsApp chat",
+    },
+    {
+        "title": "Topper",
+        "card_type": "chat",
+        "hook": "Topper ne mujhe galat answers bheje.",
+        "twist": "She found out he was selling her 'sirf tujhe' answers for 50 rupees each.",
+        "loop_hint": "Ab pachaas log refund maang rahe hain, kis muh se bolun ki…",
+        "narrator_gender": "male",
+        "setting": "College exam hall corridor + WhatsApp chat",
+    },
+    {
+        "title": "Priya",
+        "card_type": "cctv",
+        "hook": "Watchman mujhe galat naam se bulata hai.",
+        "twist": "'Priya didi' is his secret warning that a stalker asking her real name is at the gate.",
+        "loop_hint": "Par bahar walon se main aaj bhi yahi kehti hoon ki…",
+        "narrator_gender": "female",
+        "setting": "Girls PG main gate + CCTV feed",
+    },
+]
 
 
 def load_json(path: Path, default):
@@ -59,20 +122,37 @@ def save_json(path: Path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def gemini_json(prompt: str, temperature: float = 0.85) -> dict:
+def find_font(size: int, bold: bool = False, mono: bool = False) -> ImageFont.FreeTypeFont:
+    candidates = []
+    if mono:
+        candidates = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        ]
+    elif bold:
+        candidates = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ]
+    else:
+        candidates = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ]
+    for fp in candidates:
+        if os.path.exists(fp):
+            return ImageFont.truetype(fp, size)
+    return ImageFont.load_default()
+
+
+def gemini_json(prompt: str, temperature: float = 0.75) -> dict:
     last_err = None
     for attempt in range(1, 4):
         for model in TEXT_MODELS:
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{model}:generateContent?key={GEMINI_API_KEY}"
-            )
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
             payload = {
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": temperature,
-                    "responseMimeType": "application/json",
-                },
+                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
             }
             try:
                 r = requests.post(url, json=payload, timeout=90)
@@ -89,214 +169,261 @@ def gemini_json(prompt: str, temperature: float = 0.85) -> dict:
             except Exception as e:
                 print(f"[warn] try {attempt} {model} err: {e}")
                 last_err = str(e)
-        time.sleep(attempt * 5)
+        time.sleep(attempt * 4)
     raise RuntimeError(f"All Gemini text models failed: {last_err}")
 
 
-def determine_mode():
-    series = load_json(SERIES_FILE, {"active": False})
-    if WEEKDAY == 5:
-        return "weekend_part1", None
-    if WEEKDAY == 6 and series.get("active"):
-        return "weekend_part2", series
-    return "standalone", None
-
-
-def first_words(text: str, n: int = 3) -> list[str]:
-    return re.sub(r"[^\w\s]", "", text.lower()).split()[:n]
-
-
-def validate_story(story: dict) -> list[str]:
-    errs = []
-    beats = story.get("beats", [])
-    if len(beats) != 8:
-        errs.append(f"Expected 8 beats, got {len(beats)}")
-        return errs
-
-    total_words = sum(len(b.get("hinglish_sub", "").split()) for b in beats)
-    if total_words < 50 or total_words > 98:
-        errs.append(f"Word count out of 30-35s range: {total_words} words")
-
-    obj_count = sum(1 for b in beats if str(b.get("shot_type", "")).upper() == "OBJECT")
-    if obj_count < 3:
-        errs.append(f"Need >=3 OBJECT shots, got {obj_count}")
-
-    b1_w = first_words(beats[0].get("hinglish_sub", ""), 3)
-    b8_w = first_words(beats[7].get("hinglish_sub", ""), 3)
-    if b1_w and b1_w == b8_w:
-        errs.append("Beat 8 repeats Beat 1 opening words")
-
-    banned = ["laash", "bhoot", "pret", "chudail", "haunted", "corpse", "ghost"]
-    full_txt = " ".join(b.get("hinglish_sub", "").lower() for b in beats)
-    for bw in banned:
-        if bw in full_txt:
-            errs.append(f"Banned cliche detected: {bw}")
-
-    return errs
+def pick_next_premise():
+    history = load_json(HISTORY_FILE, [])
+    done_titles = {h.get("title", "").lower() for h in history}
+    for p in WEEK1_PREMISES:
+        if p["title"].lower() not in done_titles:
+            return p, history
+    return None, history
 
 
 def build_story() -> dict:
-    history = load_json(HISTORY_FILE, [])
-    recent_30 = [
-        f"{h.get('setting', h.get('location', ''))} | {h.get('twist_type', h.get('title', ''))}"
-        for h in history[-30:]
-    ]
-    mode, series = determine_mode()
+    premise, history = pick_next_premise()
+    if premise:
+        print(f"[ok] Using Week-1 curated premise: {premise['title']} ({premise['card_type']})")
+        seed_block = f"""Use THIS EXACT curated premise:
+- Title: {premise['title']}
+- Setting: {premise['setting']}
+- Narrator gender: {premise['narrator_gender']}
+- Beat 1 hook concept: {premise['hook']}
+- Beat 7 twist concept: {premise['twist']}
+- Beat 8 loop connector concept: {premise['loop_hint']}
+- UI Clue Card type: {premise['card_type']} (MUST appear in beats 2 and 5!)"""
+    else:
+        recent = [h.get("title", "") for h in history[-20:]]
+        seed_block = f"""Write one fresh, everyday Indian psychological/emotional twist Reel (30-34s).
+Zero ghosts, corpses, gore, or dreams. Avoid: {recent}.
+Pick ONE UI Clue Card type from: chat, ticket, cctv, lockscreen."""
 
-    mode_note = (
-        "Standalone 30-34s self-contained psychological loop."
-        if mode == "standalone"
-        else (
-            "WEEKEND PART 1 of 2: Complete mini-loop that hooks into tomorrow's Part 2."
-            if mode == "weekend_part1"
-            else f"WEEKEND PART 2 of 2 concluding: {json.dumps(series, ensure_ascii=False)}. Must loop smoothly back to Part 1's opening."
-        )
-    )
+    prompt = f"""You are a master Hinglish micro-drama writer for @kahaaniloop (2D anime Reels, Indian Gen Z).
+{seed_block}
 
-    master_prompt = f"""You are a master Hinglish psychological micro-thriller writer for @kahaaniloop (2D anime Reels, Indian Gen Z).
-Mode: {mode_note}
-
-Write ONE original 30-34s story in exactly 8 beats (~3.5-4s each), 65 to 85 spoken words TOTAL.
-
-CORE RULES (NON-NEGOTIABLE):
-1. Beat 1: A startling, specific, relatable claim at 0:00 (e.g., "Aap galat seat pe so rahe ho." / "Koi roz raat meri Maggi kha raha hai." / "Do saal se wo har message padhta hai, reply nahi karta."). ZERO setup, weather, rain, or greetings.
-2. Setting: Everyday Indian life (3AC train, Delhi PG, Rajiv Chowk metro, Kota hostel, exam night, WhatsApp chat, college library, late-night cab, office shift). STRICTLY ZERO ghosts, corpses, gore, blood, self-harm, or haunted places.
-3. Plant 2 concrete, visible, fair-play clues between Beats 2-6.
-4. Beat 7: ONE sharp, logical, mind-bending reveal that completely flips what Beat 1 meant (makes viewers DM friends "bhai end dekh!" and re-watch from 0:00). No dreams or supernatural excuses.
-5. Beat 8: End mid-sentence on a dangling Hindi connector that flows grammatically INTO Beat 1 WITHOUT repeating Beat 1's opening words!
-6. FLAWLESS SPOKEN HINDI & SPELLING:
-   - Write `hindi_line` in 100% grammatically accurate Devanagari Hindi (check gender agreement like "मेरे फोन की", correct numbers "सातवीं" not "साठवीं", "कान" not "कण", "आकर" not "आकार") for crystal-clear TTS.
-   - Write `hinglish_sub` as exact matching natural spoken Roman Hinglish (short punchy lines, zero bookish words, zero vague filler like "kuch ajeeb kaha").
-7. VISUAL DISCIPLINE:
-   - Each beat has `shot_type`: `"OBJECT"` (pure object/environment close-up, ZERO character face) or `"CHARACTER"`.
-   - At least 3 beats MUST be `"OBJECT"` (including the 2 clues and/or Beat 7 reveal object).
-   - Never two consecutive face close-ups. Vary angles: wide shot, over-the-shoulder, side profile, silhouette, top-down.
-   - `character_bible`: Lock 1 exact eye color (dark brown eyes), hair, and outfit in <=16 words.
-   - Every `visual_prompt` <=200 chars, concrete visuals only, zero text/letters on screens, single phone max, never phone near mouth.
-8. `narrator_gender`: `"male"` or `"female"` matching the protagonist's Hindi verb endings.
-9. `top_hook`: 3-5 punchy Roman Hinglish words (max 26 chars) for 0:00-0:03.5 top banner.
+RULES:
+1. Exactly 8 short beats (id 1..8), total 65 to 85 spoken words (for crisp 28-34s pacing).
+2. Beat 1: Startling 0:00 hook line, ZERO weather/setup/greetings.
+3. Beat 7: Emotional or mind-bending logical reveal that flips Beat 1's meaning completely.
+4. Beat 8: End mid-sentence on a dangling connector flowing straight INTO Beat 1 WITHOUT repeating Beat 1's opening words.
+5. `hindi_line`: 100% accurate Devanagari Hindi (exact gender verbs matching `narrator_gender`, zero typos).
+6. `hinglish_sub`: Exact matching Roman Hinglish words.
+7. Visual variety:
+   - Mark `visual_kind` as `"UI_CARD"` for 2 beats (Beat 2 & Beat 5).
+   - Mark the other 6 beats as `"ANIME"` (mix wide room shot, over-the-shoulder, side profile, back view, object close-up — NEVER two identical front portraits in a row).
+8. `ui_data`: Realistic Indian UI content (NO real phone numbers, NO IRCTC logo):
+   - chat: `{{"contact": "Papa", "status": "last seen 3 days ago", "messages": [{{"side": "out", "text": "Papa fee bhej di?", "time": "9:14 PM", "tick": "single"}}, {{"side": "out", "text": "Call kyu nahi lag raha", "time": "11:02 PM", "tick": "single"}}], "battery": "23%"}}`
+   - ticket: `{{"from": "PNBE", "to": "KOTA", "date": "22 DEC", "train": "EXP 12948", "coach": "B4 · 31", "stamp": "CANCELLED"}}`
+   - cctv: `{{"cam": "CAM-02 SHOP COUNTER", "time_a": "02:14:08", "time_b": "02:14:52", "clue_label": "CASH KEPT BACK"}}`
+   - lockscreen: `{{"clock": "05:30", "date": "Tue, 22 Dec", "title": "Alarm Dismissed", "body": "05:30 Interview Alarm turned off", "battery": "23%"}}`
+9. `top_hook`: 3-5 punchy Roman Hinglish words (max 26 chars) for Frame 0 banner.
 10. `caption`: 1-line curiosity hook (<=105 chars) + newline + 4 niche hashtags (MAX 4).
-11. `pinned_comment`: 1 short natural Hinglish clue-debate question. NEVER mention "Beat" or "scene number".
-12. Do NOT reuse settings or twist types from these recent episodes: {recent_30}
-
-Draft 3 ideas silently; pick the single sharpest, most surprising, fair-play one.
+11. `pinned_comment`: Short natural Hinglish debate question (NEVER mention "Beat" or "scene").
 
 Return ONLY valid JSON:
 {{
-  "title": "Short Hinglish title",
-  "setting": "Specific Indian setting",
-  "twist_type": "Short 3-5 word twist category",
-  "mode": "{mode}",
-  "narrator_gender": "male",
-  "top_hook": "GALAT SEAT PE KAUN?",
-  "character_bible": "20yo Indian college girl, messy dark ponytail, dark brown eyes, olive hoodie",
-  "clues": ["Visible clue 1", "Visible clue 2"],
-  "loop_sentence": "Beat 8 ending + Beat 1 opening read as one sentence",
-  "caption": "Hook line\\n\\n#KahaaniLoop #AnimeThriller #HindiStories #PlotTwist",
-  "pinned_comment": "Natural Hinglish clue debate question",
+  "title": "Block",
+  "setting": "...",
+  "card_type": "chat",
+  "narrator_gender": "female",
+  "top_hook": "PAPA NE BLOCK KIYA?",
+  "character_bible": "19yo Indian college girl, dark ponytail, dark brown eyes, charcoal hoodie",
+  "clues": ["Clue 1", "Clue 2"],
+  "ui_data": {{}},
+  "caption": "Hook\\n\\n#KahaaniLoop #HindiStories #AnimeReels #PlotTwist",
+  "pinned_comment": "Natural debate question",
   "beats": [
     {{
       "id": 1,
-      "shot_type": "CHARACTER",
-      "hindi_line": "Pure Devanagari Hindi (8-11 words)",
-      "hinglish_sub": "Exact matching Roman Hinglish",
-      "visual_prompt": "Concrete 2D anime shot description <=200 chars"
+      "visual_kind": "ANIME",
+      "hindi_line": "Pure Devanagari Hindi line",
+      "hinglish_sub": "Exact Roman Hinglish line",
+      "visual_prompt": "Concrete 2D anime scene <=180 chars"
     }}
   ]
 }}"""
 
-    for attempt in range(1, 4):
-        draft = gemini_json(master_prompt, temperature=0.88)
-        critic_prompt = f"""You are a ruthless Kahaani Loop script & visual QA editor. Audit and polish this JSON:
-{json.dumps(draft, ensure_ascii=False)}
+    story = gemini_json(prompt, temperature=0.72)
+    beats = story.get("beats", [])
+    if len(beats) != 8:
+        raise RuntimeError(f"Expected 8 beats, got {len(beats)}")
+    if sum(1 for b in beats if b.get("visual_kind") == "UI_CARD") < 1:
+        beats[1]["visual_kind"] = "UI_CARD"
+        beats[4]["visual_kind"] = "UI_CARD"
+    pc = story.get("pinned_comment", "")
+    if re.search(r"\bbeat\s*\d+|\bscene\s*\d+", pc, flags=re.I):
+        story["pinned_comment"] = "Shuru ke 10 second dobara dekho — clue screen pe hi tha. Kisne notice kiya?"
+    return story
 
-FIX ALL ISSUES:
-1. LOOP CHECK: Beat 8 + Beat 1 MUST read as ONE smooth grammatical Hindi sentence with ZERO repeated opening words.
-2. CLICHE CHECK: Zero ghosts, corpses, blood, or vague lines ("kuch ajeeb kaha"). Twist must be 100% logical and flip Beat 1's meaning.
-3. HINDI SPELLING & GENDER: Verify Devanagari `hindi_line` matches `narrator_gender` and has zero typos ("सातवीं", "कान", "आकर", "मेरे फोन की"). `hinglish_sub` must match word-for-word.
-4. VISUALS: >=3 beats have `shot_type: "OBJECT"`. Every `visual_prompt` literally matches what `hinglish_sub` describes. Keep <=200 chars, zero readable text on screens.
-5. PINNED COMMENT: Zero mention of "Beat" or "scene".
-6. TOTAL WORDS: Keep 65-85 words across 8 beats for tight 30-35s pacing.
 
-Return ONLY the corrected JSON with the exact same schema."""
+def render_ui_card_frames(story: dict, base_bg: Path | None, step: int, out_jpg: Path):
+    S = 2
+    CW, CH = W * S, H * S
+    ctype = str(story.get("card_type", "chat")).lower()
+    ui = story.get("ui_data", {}) or {}
 
-        story = gemini_json(critic_prompt, temperature=0.4)
-        errs = validate_story(story)
-        if not errs:
-            pc = story.get("pinned_comment", "")
-            if re.search(r"\bbeat\s*\d+|\bscene\s*\d+", pc, flags=re.I):
-                story["pinned_comment"] = "Shuru ke 10 second dobara dekho — dono clues wahi the. Kisne pehli baar mein pakde?"
-            print(f"[ok] Story passed all validators on try {attempt}: {story['title']}")
-            return story
-        print(f"[warn] Story try {attempt} failed validation: {errs}")
+    if ctype == "chat":
+        im = Image.new("RGB", (CW, CH), "#0B141A")
+        draw = ImageDraw.Draw(im)
+        draw.text((70 * S, 60 * S), "11:47 PM", font=find_font(28 * S, mono=True), fill="#8696A0")
+        draw.text((CW - 180 * S, 60 * S), str(ui.get("battery", "23%")), font=find_font(28 * S, mono=True), fill="#E9EDEF")
+        draw.rectangle([0, 120 * S, CW, 270 * S], fill="#202C33")
+        draw.ellipse([70 * S, 150 * S, 160 * S, 240 * S], fill="#3B4A54")
+        initials = str(ui.get("contact", "P"))[:1].upper()
+        draw.text((100 * S, 170 * S), initials, font=find_font(44 * S, bold=True), fill="#E9EDEF")
+        draw.text((185 * S, 155 * S), str(ui.get("contact", "Papa")), font=find_font(42 * S, bold=True), fill="#E9EDEF")
+        status_txt = str(ui.get("status", "typing..." if step == 1 else "last seen recently"))
+        draw.text((185 * S, 210 * S), status_txt, font=find_font(28 * S), fill="#8696A0")
 
-    raise RuntimeError(f"Story failed validation after 3 tries: {errs}")
+        msgs = ui.get("messages", [])
+        if not msgs:
+            msgs = [
+                {"side": "out", "text": "Papa fee pahunch gayi?", "time": "9:14 PM", "tick": "single"},
+                {"side": "out", "text": "Call kyu nahi lag raha?", "time": "11:02 PM", "tick": "single"},
+            ]
+        visible_msgs = msgs[:1] if step == 1 else msgs[:3]
+        y = 350 * S
+        f_msg = find_font(42 * S)
+        f_tm = find_font(24 * S, mono=True)
+        for m in visible_msgs:
+            side = m.get("side", "out")
+            text = str(m.get("text", ""))[:65]
+            tm = str(m.get("time", "9:14 PM"))
+            tick = "✓" if m.get("tick") == "single" else "✓✓"
+            bbox = draw.textbbox((0, 0), text, font=f_msg)
+            tw = min(700 * S, bbox[2] - bbox[0])
+            bw = max(280 * S, tw + 90 * S)
+            bh = 128 * S
+            if side == "out":
+                bx, fill = CW - 70 * S - bw, "#005C4B"
+            else:
+                bx, fill = 70 * S, "#202C33"
+            draw.rounded_rectangle([bx, y, bx + bw, y + bh], radius=24 * S, fill=fill)
+            draw.text((bx + 32 * S, y + 26 * S), text, font=f_msg, fill="#E9EDEF")
+            draw.text((bx + bw - 165 * S, y + 84 * S), f"{tm}  {tick}", font=f_tm, fill="#AEB8BE")
+            y += bh + 34 * S
+        if step >= 2:
+            draw.rounded_rectangle([60 * S, 1280 * S, CW - 60 * S, 1380 * S], radius=48 * S, fill="#202C33")
+            draw.text((110 * S, 1310 * S), "Message", font=find_font(36 * S), fill="#8696A0")
+        im = im.resize((W, H), Image.Resampling.LANCZOS)
+        if step >= 2:
+            cw, ch = int(W / 1.12), int(H / 1.12)
+            cx, cy = (W - cw) // 2, int((H - ch) * 0.25)
+            im = im.crop((cx, cy, cx + cw, cy + ch)).resize((W, H), Image.Resampling.LANCZOS)
+
+    elif ctype == "ticket":
+        im = Image.new("RGB", (CW, CH), "#101418")
+        draw = ImageDraw.Draw(im)
+        cx0, cy0, cx1, cy1 = 110 * S, 360 * S, 970 * S, 1260 * S
+        draw.rounded_rectangle([cx0, cy0, cx1, cy1], radius=28 * S, fill="#F7F5EF")
+        draw.rectangle([cx0, cy0, cx1, cy0 + 110 * S], fill="#1F4E99")
+        draw.text((cx0 + 44 * S, cy0 + 32 * S), "BOARDING E-TICKET", font=find_font(38 * S, bold=True), fill="#FFFFFF")
+        draw.text((cx0 + 50 * S, cy0 + 170 * S), f"{ui.get('from', 'PNBE')}  →  {ui.get('to', 'KOTA')}", font=find_font(64 * S, bold=True), fill="#1C1C1C")
+        draw.line([cx0 + 44 * S, cy0 + 280 * S, cx1 - 44 * S, cy0 + 280 * S], fill="#C9C5B9", width=3 * S)
+        f_lbl, f_val = find_font(28 * S), find_font(44 * S, bold=True)
+        draw.rounded_rectangle([cx0 + 42 * S, cy0 + 350 * S, cx0 + 380 * S, cy0 + 430 * S], radius=12 * S, fill="#FFD54A")
+        draw.text((cx0 + 50 * S, cy0 + 315 * S), "TRAVEL DATE", font=f_lbl, fill="#555555")
+        draw.text((cx0 + 50 * S, cy0 + 362 * S), str(ui.get("date", "22 DEC")), font=f_val, fill="#1C1C1C")
+        draw.text((cx0 + 460 * S, cy0 + 315 * S), "TRAIN / COACH", font=f_lbl, fill="#555555")
+        draw.text((cx0 + 460 * S, cy0 + 362 * S), str(ui.get("coach", "B4 · 31")), font=f_val, fill="#1C1C1C")
+        draw.text((cx0 + 50 * S, cy0 + 500 * S), "SERVICE", font=f_lbl, fill="#555555")
+        draw.text((cx0 + 50 * S, cy0 + 548 * S), str(ui.get("train", "EXP 12948")), font=f_val, fill="#1C1C1C")
+        if step >= 2:
+            stamp = Image.new("RGBA", (620 * S, 180 * S), (0, 0, 0, 0))
+            sd = ImageDraw.Draw(stamp)
+            sd.rounded_rectangle([10 * S, 10 * S, 610 * S, 170 * S], radius=18 * S, outline="#C62828", width=12 * S)
+            sd.text((54 * S, 48 * S), str(ui.get("stamp", "CANCELLED")).upper(), font=find_font(68 * S, bold=True), fill="#C62828")
+            stamp = stamp.rotate(12, expand=True, resample=Image.Resampling.BICUBIC)
+            im.paste(stamp, (cx0 + 110 * S, cy0 + 610 * S), stamp)
+        im = im.resize((W, H), Image.Resampling.LANCZOS)
+
+    elif ctype == "cctv":
+        bg = Image.open(base_bg).convert("RGB").resize((CW, CH), Image.Resampling.LANCZOS) if (base_bg and base_bg.exists()) else Image.new("RGB", (CW, CH), "#1E2623")
+        bg = ImageEnhance.Color(bg).enhance(0.22)
+        im = Image.blend(bg, Image.new("RGB", (CW, CH), "#1A2B22"), 0.25)
+        draw = ImageDraw.Draw(im)
+        for yy in range(0, CH, 8 * S):
+            draw.line([0, yy, CW, yy], fill=(0, 0, 0), width=1)
+        draw.ellipse([72 * S, 248 * S, 104 * S, 280 * S], fill="#FF3B30")
+        f_mono = find_font(34 * S, bold=True, mono=True)
+        draw.text((120 * S, 244 * S), f"REC  {ui.get('cam', 'CAM-02')}", font=f_mono, fill="#F2F2F2")
+        ts = ui.get("time_b", "02:14:52") if step >= 2 else ui.get("time_a", "02:14:08")
+        draw.text((72 * S, 1340 * S), f"22-12-2026  {ts}", font=f_mono, fill="#F2F2F2")
+        if step >= 2:
+            draw.rectangle([280 * S, 560 * S, 800 * S, 1080 * S], outline="#FF3B30", width=6 * S)
+            draw.rectangle([280 * S, 505 * S, 640 * S, 558 * S], fill="#FF3B30")
+            draw.text((296 * S, 514 * S), str(ui.get("clue_label", "CHECK HERE"))[:24].upper(), font=find_font(28 * S, bold=True, mono=True), fill="#FFFFFF")
+        im = im.resize((W, H), Image.Resampling.LANCZOS)
+
+    else:
+        if base_bg and base_bg.exists():
+            bg = Image.open(base_bg).convert("RGB").resize((CW, CH), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=22 * S))
+            im = ImageEnhance.Brightness(bg).enhance(0.42)
+        else:
+            im = Image.new("RGB", (CW, CH), "#12151C")
+        draw = ImageDraw.Draw(im)
+        draw.text((CW - 180 * S, 68 * S), str(ui.get("battery", "23%")), font=find_font(28 * S, mono=True), fill="#FFFFFF")
+        clk, dt = str(ui.get("clock", "05:30")), str(ui.get("date", "Tue, 22 Dec"))
+        cb = draw.textbbox((0, 0), clk, font=find_font(196 * S))
+        draw.text(((CW - (cb[2] - cb[0])) // 2, 260 * S), clk, font=find_font(196 * S), fill="#FFFFFF")
+        db = draw.textbbox((0, 0), dt, font=find_font(40 * S))
+        draw.text(((CW - (db[2] - db[0])) // 2, 480 * S), dt, font=find_font(40 * S), fill="#D0D5DD")
+        ny0 = 760 * S if step == 1 else 690 * S
+        card = Image.new("RGBA", (920 * S, 230 * S), (30, 30, 30, 225))
+        cd = ImageDraw.Draw(card)
+        cd.rounded_rectangle([0, 0, 920 * S, 230 * S], radius=40 * S, fill=(30, 30, 30, 228))
+        cd.text((48 * S, 42 * S), str(ui.get("title", "Alarm Dismissed"))[:32], font=find_font(38 * S, bold=True), fill="#FFFFFF")
+        cd.text((48 * S, 112 * S), str(ui.get("body", "05:30 Alarm turned off"))[:44], font=find_font(34 * S), fill="#D0D5DD")
+        if step >= 2:
+            cd.rounded_rectangle([720 * S, 40 * S, 875 * S, 100 * S], radius=28 * S, fill="#C62828")
+            cd.text((758 * S, 50 * S), "OFF", font=find_font(32 * S, bold=True), fill="#FFFFFF")
+        im.paste(card, (80 * S, ny0), card)
+        im = im.resize((W, H), Image.Resampling.LANCZOS)
+
+    im.save(out_jpg, "JPEG", quality=93)
 
 
 def ffprobe_duration(path: Path) -> float:
-    out = subprocess.check_output(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-            str(path),
-        ],
-        text=True,
-    ).strip()
-    return float(out)
-
-
-def trim_silence_wav(src: Path, dst: Path):
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(src),
-            "-af",
-            "silenceremove=start_periods=1:start_duration=0.04:start_threshold=-42dB,"
-            "areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-42dB,areverse,"
-            "aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo",
-            str(dst),
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    return float(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            text=True,
+        ).strip()
     )
 
 
-def gemini_tts_line(hindi_text: str, voice_name: str, out_wav: Path) -> bool:
-    clean_text = hindi_text.strip()
-    word_count = max(1, len(clean_text.split()))
-    max_sane_sec = max(4.5, word_count * 0.85 + 2.5)
+def synth_full_voice(story: dict) -> tuple[Path, list[tuple[float, float]], float]:
+    beats = story["beats"]
+    gender = str(story.get("narrator_gender", "female")).lower()
+    voice_name = "Kore" if gender == "female" else "Charon"
+    full_script = "\n\n".join(b["hindi_line"].strip() for b in beats)
+    total_words = sum(len(b["hindi_line"].split()) for b in beats)
+    max_sane = max(25.0, total_words * 0.90 + 12.0)
+
+    raw_full = WORKDIR / "voice_one_call.raw.wav"
+    clean_full = WORKDIR / "voice_one_call.wav"
+    ok = False
 
     for model in TTS_MODELS:
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={GEMINI_API_KEY}"
-        )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
         payload = {
-            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
+            "contents": [{"role": "user", "parts": [{"text": full_script}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
-                "speechConfig": {
-                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}
-                },
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
             },
         }
         for attempt in range(1, 3):
             try:
-                r = requests.post(url, json=payload, timeout=75)
+                r = requests.post(url, json=payload, timeout=120)
                 if r.status_code == 429:
-                    print(f"[warn] TTS {model} 429 rate-limit, waiting 10s...")
+                    print(f"[warn] 1-call TTS {model} 429, sleeping 10s...")
                     time.sleep(10)
                     continue
                 if r.status_code != 200:
-                    print(f"[warn] TTS {model} HTTP {r.status_code}: {r.text[:160]}")
+                    print(f"[warn] 1-call TTS {model} HTTP {r.status_code}: {r.text[:160]}")
                     break
                 data = r.json()
                 parts = data["candidates"][0]["content"]["parts"]
@@ -304,109 +431,88 @@ def gemini_tts_line(hindi_text: str, voice_name: str, out_wav: Path) -> bool:
                 if not inline:
                     break
                 pcm = base64.b64decode(inline["data"])
-                raw_wav = out_wav.with_suffix(".raw.wav")
-                with wave.open(str(raw_wav), "wb") as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(2)
-                    wf.setframerate(24000)
+                with wave.open(str(raw_full), "wb") as wf:
+                    wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(24000)
                     wf.writeframes(pcm)
-                trim_silence_wav(raw_wav, out_wav)
-                dur = ffprobe_duration(out_wav)
-                if 0.8 <= dur <= max_sane_sec:
-                    print(f"[ok] Gemini TTS {model}/{voice_name} ({dur:.2f}s for {word_count}w)")
-                    time.sleep(4.0)
-                    return True
-                print(f"[warn] TTS sanity reject: {dur:.2f}s > {max_sane_sec:.2f}s")
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-i", str(raw_full),
+                        "-af", "silenceremove=start_periods=1:start_duration=0.04:start_threshold=-40dB,"
+                               "areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-40dB,areverse,"
+                               "aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo",
+                        str(clean_full),
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                dur = ffprobe_duration(clean_full)
+                if 10.0 <= dur <= max_sane:
+                    print(f"[ok] 1-CALL Gemini TTS via {model}/{voice_name} ({dur:.2f}s for {total_words}w)")
+                    ok = True
+                    break
             except Exception as e:
-                print(f"[warn] TTS {model} err: {e}")
-                time.sleep(4)
-    return False
+                print(f"[warn] 1-call TTS err: {e}")
+                time.sleep(3)
+        if ok:
+            break
+
+    if not ok:
+        print("[fallback] Using 1-call edge-tts")
+        import edge_tts
+        mp3 = WORKDIR / "voice_one_call.mp3"
+        v = "hi-IN-SwaraNeural" if gender == "female" else "hi-IN-MadhurNeural"
+        async def _run():
+            await edge_tts.Communicate(full_script.replace("\n\n", ". ... "), voice=v, rate="+3%").save(str(mp3))
+        asyncio.run(_run())
+        subprocess.run(["ffmpeg", "-y", "-i", str(mp3), "-ar", "48000", "-ac", "2", str(clean_full)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    total_dur = ffprobe_duration(clean_full)
+    weights = [max(1, len(b["hinglish_sub"])) for b in beats]
+    tot_w = sum(weights)
+    spans, cur = [], 0.0
+    for i, cw in enumerate(weights):
+        nxt = total_dur if i == len(beats) - 1 else cur + total_dur * (cw / tot_w)
+        spans.append((cur, nxt))
+        cur = nxt
+    return clean_full, spans, total_dur
 
 
-async def _edge_tts_async(text: str, gender: str, mp3_path: Path):
-    import edge_tts
-
-    voice = "hi-IN-SwaraNeural" if gender == "female" else "hi-IN-MadhurNeural"
-    comm = edge_tts.Communicate(text, voice=voice, rate="+2%", pitch="-2Hz")
-    await comm.save(str(mp3_path))
-
-
-def synth_beat_audio(beat: dict, gender: str, idx: int) -> tuple[Path, float]:
-    out_wav = WORKDIR / f"beat_{idx:02d}.wav"
-    text = beat["hindi_line"].strip()
-    voice_name = "Kore" if gender == "female" else "Charon"
-
-    if not gemini_tts_line(text, voice_name, out_wav):
-        print(f"[fallback] Beat {idx} using edge-tts ({gender})")
-        mp3 = WORKDIR / f"beat_{idx:02d}.mp3"
-        asyncio.run(_edge_tts_async(text, gender, mp3))
-        trim_silence_wav(mp3, out_wav)
-
-    return out_wav, ffprobe_duration(out_wav)
-
-
-def generate_scene_image(beat: dict, char_bible: str, episode_seed: int, out_jpg: Path, idx: int):
-    shot_type = beat.get("shot_type", "CHARACTER").upper()
-    scene_desc = beat.get("visual_prompt", "").strip()[:210]
-
-    style_core = (
-        "modern theatrical 2D Japanese anime psychological drama still, "
-        "Makoto Shinkai and Erased lighting, crisp cel-shading, moody realistic Indian urban night colors, "
-        "cinematic framing, no text, no subtitles, no watermarks, "
-        "no hearts, no sparkles, no glowing particles, no romance effects"
+def generate_anime_image(prompt_desc: str, char_bible: str, seed: int, out_jpg: Path, idx: int):
+    full_prompt = (
+        f"{prompt_desc[:190]}. Character if visible: {char_bible}. "
+        f"Modern theatrical 2D Japanese anime drama still, Erased and Makoto Shinkai moody lighting, "
+        f"realistic Indian urban night colors, crisp cel-shading, no text, no subtitles, no watermarks, "
+        f"no hearts, no sparkles, no glowing particles, no romance effects"
     )
-
-    if shot_type == "OBJECT":
-        full_prompt = (
-            f"{scene_desc}. Detailed atmospheric close-up or environment shot, no character portrait face. "
-            f"{style_core}"
-        )
-    else:
-        full_prompt = (
-            f"{scene_desc}. Character: {char_bible}. "
-            f"Clean human anatomy, single device max if shown, never covering face. {style_core}"
-        )
-
     encoded = urllib.parse.quote(full_prompt[:460], safe="")
     headers = {"Authorization": f"Bearer {POLLINATIONS_API_KEY}"} if POLLINATIONS_API_KEY else {}
-
     for model in ["flux", "zimage", "klein"]:
         for attempt in range(1, 4):
-            seed = episode_seed + idx * 17 + attempt
-            url = (
-                f"https://gen.pollinations.ai/image/{encoded}"
-                f"?model={model}&width={IMG_W}&height={IMG_H}&nologo=true&seed={seed}"
-            )
+            url = f"https://gen.pollinations.ai/image/{encoded}?model={model}&width={IMG_W}&height={IMG_H}&nologo=true&seed={seed + idx * 13 + attempt}"
             try:
                 r = requests.get(url, headers=headers, timeout=90)
                 if r.status_code == 200 and len(r.content) > 12000:
-                    raw = WORKDIR / f"scene_{idx:02d}.raw"
+                    raw = WORKDIR / f"anime_{idx:02d}.raw"
                     raw.write_bytes(r.content)
-                    im = Image.open(raw).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
-                    im.save(out_jpg, "JPEG", quality=93)
-                    print(f"[ok] Image {idx} ({shot_type}) via {model}")
+                    Image.open(raw).convert("RGB").resize((W, H), Image.Resampling.LANCZOS).save(out_jpg, "JPEG", quality=92)
+                    print(f"[ok] Anime frame {idx} via {model}")
                     return
-                print(f"[warn] img {idx} {model} try {attempt}: HTTP {r.status_code}")
+                print(f"[warn] img {idx} {model} HTTP {r.status_code}")
             except Exception as e:
-                print(f"[warn] img {idx} {model} try {attempt} err: {e}")
+                print(f"[warn] img {idx} {model} err: {e}")
             time.sleep(attempt * 3)
-
-    raise RuntimeError(f"Failed to generate image for beat {idx}")
+    Image.new("RGB", (W, H), (18, 22, 32)).save(out_jpg, "JPEG")
 
 
 def fmt_ass_time(sec: float) -> str:
     sec = max(0.0, sec)
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = int(sec % 60)
+    h, m, s = int(sec // 3600), int((sec % 3600) // 60), int(sec % 60)
     cs = int(round((sec - math.floor(sec)) * 100))
     if cs >= 100:
-        s += 1
-        cs = 0
+        s += 1; cs = 0
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def build_ass_subtitles(story: dict, timeline: list[dict], ass_path: Path):
+def build_ass_subtitles(story: dict, spans: list[tuple[float, float]], ass_path: Path):
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -415,294 +521,116 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Hook,DejaVu Sans,52,&H001CD2FF,&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,1.2,0,1,4,2,8,80,80,255,1
-Style: Body,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0.5,0,1,4.5,2,2,90,150,515,1
-Style: Twist,DejaVu Sans,66,&H001CD2FF,&H000000FF,&H00000000,&H90000000,1,0,0,0,100,100,0.8,0,1,5,2,2,90,150,515,1
+Style: Hook,DejaVu Sans,54,&H001CD2FF,&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,1.2,0,1,4.5,2,8,70,70,245,1
+Style: Body,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0.4,0,1,4.5,2,2,80,140,440,1
+Style: Twist,DejaVu Sans,66,&H001CD2FF,&H000000FF,&H00000000,&H90000000,1,0,0,0,100,100,0.8,0,1,5,2,2,80,140,440,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header]
-
     top_hook = story.get("top_hook", "").strip().upper()
     if top_hook:
-        hook_end = min(3.6, timeline[0]["end"])
-        lines.append(
-            f"Dialogue: 1,0:00:00.00,{fmt_ass_time(hook_end)},Hook,,0,0,0,,{{\\fad(100,220)}}{top_hook}"
-        )
-
-    for item in timeline:
-        words = item["hinglish_sub"].split()
+        lines.append(f"Dialogue: 1,0:00:00.00,{fmt_ass_time(min(3.4, spans[0][1]))},Hook,,0,0,0,,{top_hook}")
+    for i, beat in enumerate(story["beats"]):
+        s, e = spans[i]
+        words = beat["hinglish_sub"].split()
         if not words:
             continue
-        chunks = [" ".join(words[i : i + 3]) for i in range(0, len(words), 3)]
-        span = max(0.35, item["speak_end"] - item["speak_start"])
-        total_chars = sum(len(c) for c in chunks) or 1
-        cur = item["speak_start"]
-        style = "Twist" if item["id"] == 7 else "Body"
+        chunks = [" ".join(words[k : k + 3]) for k in range(0, len(words), 3)]
+        tot_c = sum(len(c) for c in chunks) or 1
+        cur = s
+        style = "Twist" if (i + 1) == 7 else "Body"
         for idx_c, chunk in enumerate(chunks):
-            c_dur = span * (len(chunk) / total_chars)
-            nxt = item["speak_end"] if idx_c == len(chunks) - 1 else cur + c_dur
-            lines.append(
-                f"Dialogue: 0,{fmt_ass_time(cur)},{fmt_ass_time(nxt)},{style},,0,0,0,,{{\\fad(45,45)}}{chunk}"
-            )
+            nxt = e if idx_c == len(chunks) - 1 else cur + (e - s) * (len(chunk) / tot_c)
+            lines.append(f"Dialogue: 0,{fmt_ass_time(cur)},{fmt_ass_time(nxt)},{style},,0,0,0,,{chunk}")
             cur = nxt
-
     ass_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def render_beat_clip(img_path: Path, dur: float, beat_id: int, out_mp4: Path):
-    frames = max(12, int(round(dur * FPS)))
-    if beat_id == 7:
-        zp = (
-            f"scale=2160:-1,"
-            f"zoompan=z='min(1.22,1.03+0.19*(on/{frames}))':"
-            f"x='iw/2-(iw/zoom/2)+if(lt(on,15),sin(on*1.9)*12,0)':"
-            f"y='ih/2-(ih/zoom/2)+if(lt(on,15),cos(on*2.3)*8,0)':"
-            f"d={frames}:s={W}x{H}:fps={FPS}"
-        )
-    elif beat_id % 3 == 1:
-        zp = (
-            f"scale=2160:-1,"
-            f"zoompan=z='1.0+0.15*(on/{frames})':"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-            f"d={frames}:s={W}x{H}:fps={FPS}"
-        )
-    elif beat_id % 3 == 2:
-        zp = (
-            f"scale=2160:-1,"
-            f"zoompan=z='1.15-0.13*(on/{frames})':"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-            f"d={frames}:s={W}x{H}:fps={FPS}"
-        )
+def make_motion_clip(img_path: Path, dur: float, mode: str, out_mp4: Path):
+    frames = max(10, int(round(dur * FPS)))
+    if mode == "twist":
+        zp = f"scale=2160:-1,zoompan=z='min(1.22,1.04+0.18*(on/{frames}))':x='iw/2-(iw/zoom/2)+if(lt(on,14),sin(on*2)*12,0)':y='ih/2-(ih/zoom/2)+if(lt(on,14),cos(on*2.3)*8,0)':d={frames}:s={W}x{H}:fps={FPS}"
+    elif mode == "out":
+        zp = f"scale=2160:-1,zoompan=z='1.13-0.11*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps={FPS}"
+    elif mode == "ui":
+        zp = f"scale={W}:{H}"
     else:
-        zp = (
-            f"scale=2160:-1,"
-            f"zoompan=z='1.13':"
-            f"x='(iw-iw/zoom)*0.22+(iw-iw/zoom)*0.56*(on/{frames})':"
-            f"y='ih/2-(ih/zoom/2)':"
-            f"d={frames}:s={W}x{H}:fps={FPS}"
-        )
-
-    vf = f"{zp},vignette=PI/4.8,noise=alls=4:allf=u,format=yuv420p"
+        zp = f"scale=2160:-1,zoompan=z='1.0+0.13*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps={FPS}"
     subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-loop",
-            "1",
-            "-i",
-            str(img_path),
-            "-vf",
-            vf,
-            "-t",
-            f"{dur:.3f}",
-            "-r",
-            str(FPS),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "21",
-            "-an",
-            str(out_mp4),
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        ["ffmpeg", "-y", "-loop", "1", "-i", str(img_path), "-vf", f"{zp},vignette=PI/5,format=yuv420p", "-t", f"{dur:.3f}", "-r", str(FPS), "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-an", str(out_mp4)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
 
 
 def render_video(story: dict) -> tuple[Path, Path, float]:
-    episode_seed = random.randint(10000, 999999)
-    char_bible = story["character_bible"]
-    gender = str(story.get("narrator_gender", "male")).lower()
-
-    timeline = []
-    voice_clips = []
-    video_clips = []
-    cur_t = 0.0
-    silence_drop_start = 0.0
-    twist_hit_time = 0.0
+    seed = random.randint(10000, 999999)
+    voice_wav, spans, total_dur = synth_full_voice(story)
+    char_bible = story.get("character_bible", "19yo Indian student, dark brown eyes, hoodie")
+    ui_step, first_anime_jpg, clips = 1, None, []
 
     for i, beat in enumerate(story["beats"], start=1):
-        img_path = WORKDIR / f"scene_{i:02d}.jpg"
-        generate_scene_image(beat, char_bible, episode_seed, img_path, i)
-        wav_path, speech_dur = synth_beat_audio(beat, gender, i)
-
-        pre_pad = 0.30 if i == 7 else 0.05
-        post_pad = 0.06 if i == 8 else 0.11
-        clip_dur = pre_pad + speech_dur + post_pad
-
-        if i == 7:
-            silence_drop_start = cur_t
-            twist_hit_time = cur_t + pre_pad
-
-        padded_wav = WORKDIR / f"beat_pad_{i:02d}.wav"
-        delay_ms = int(round(pre_pad * 1000))
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-i",
-                str(wav_path),
-                "-af",
-                f"adelay={delay_ms}|{delay_ms},apad=whole_dur={clip_dur:.3f}",
-                "-t",
-                f"{clip_dur:.3f}",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                str(padded_wav),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        voice_clips.append(padded_wav)
-
-        clip_mp4 = WORKDIR / f"clip_{i:02d}.mp4"
-        render_beat_clip(img_path, clip_dur, i, clip_mp4)
-        video_clips.append(clip_mp4)
-
-        timeline.append(
-            {
-                "id": i,
-                "start": cur_t,
-                "end": cur_t + clip_dur,
-                "speak_start": cur_t + pre_pad,
-                "speak_end": cur_t + pre_pad + speech_dur,
-                "hinglish_sub": beat["hinglish_sub"],
-            }
-        )
-        cur_t += clip_dur
-
-    total_dur = cur_t
+        beat_dur = max(1.2, spans[i - 1][1] - spans[i - 1][0])
+        if beat.get("visual_kind", "ANIME").upper() == "UI_CARD":
+            card_a = WORKDIR / f"ui_{i:02d}_a.jpg"
+            render_ui_card_frames(story, first_anime_jpg, ui_step, card_a)
+            ui_step += 1
+            clip_p = WORKDIR / f"clip_{i:02d}.mp4"
+            make_motion_clip(card_a, beat_dur, "ui", clip_p)
+            clips.append(clip_p)
+        else:
+            jpg = WORKDIR / f"anime_{i:02d}.jpg"
+            generate_anime_image(beat.get("visual_prompt", "Indian hostel night"), char_bible, seed, jpg, i)
+            if first_anime_jpg is None:
+                first_anime_jpg = jpg
+            clip_p = WORKDIR / f"clip_{i:02d}.mp4"
+            make_motion_clip(jpg, beat_dur, "twist" if i == 7 else ("out" if i % 2 == 0 else "in"), clip_p)
+            clips.append(clip_p)
 
     vlist = WORKDIR / "vlist.txt"
-    vlist.write_text("\n".join(f"file '{c.resolve()}'" for c in video_clips), encoding="utf-8")
-    raw_video = WORKDIR / "raw_video.mp4"
-    subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(vlist), "-c", "copy", str(raw_video)],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    vlist.write_text("\n".join(f"file '{c.resolve()}'" for c in clips), encoding="utf-8")
+    raw_v = WORKDIR / "raw_v.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(vlist), "-c", "copy", str(raw_v)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    twist_t = spans[6][0] if len(spans) >= 7 else total_dur * 0.78
+    drop_s = max(0.0, twist_t - 0.30)
+    mix_wav = WORKDIR / "final_audio.wav"
+    fc = (
+        f"aevalsrc='0.11*sin(2*PI*52*t)+0.06*sin(2*PI*78*t)':s=48000:d={total_dur:.3f},"
+        f"lowpass=f=140,volume='if(between(t,{drop_s:.3f},{twist_t:.3f}),0,0.45)':eval=frame[dr];"
+        f"aevalsrc='0.65*sin(2*PI*46*t)*exp(-3.6*t)':s=48000:d=1.2,"
+        f"lowpass=f=110,adelay={int(round(twist_t*1000))}|{int(round(twist_t*1000))},"
+        f"apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[bm];"
+        f"[dr][bm]amix=inputs=2:normalize=0,aformat=channel_layouts=stereo[bg];"
+        f"[0:a]loudnorm=I=-15:TP=-1.5:LRA=9,asplit=2[vs][vm];"
+        f"[bg][vs]sidechaincompress=threshold=0.04:ratio=5:attack=15:release=220[bgd];"
+        f"[vm][bgd]amix=inputs=2:normalize=0,afade=t=out:st={max(0.0,total_dur-0.10):.3f}:d=0.09,alimiter=limit=0.95[outa]"
     )
+    subprocess.run(["ffmpeg", "-y", "-i", str(voice_wav), "-filter_complex", fc, "-map", "[outa]", "-ar", "48000", "-ac", "2", str(mix_wav)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    alist = WORKDIR / "alist.txt"
-    alist.write_text("\n".join(f"file '{c.resolve()}'" for c in voice_clips), encoding="utf-8")
-    voice_track = WORKDIR / "voice_full.wav"
+    ass_p = WORKDIR / "subs.ass"
+    build_ass_subtitles(story, spans, ass_p)
+
+    final_mp4 = WORKDIR / "kahaani_loop_v6.mp4"
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(alist), "-c", "copy", str(voice_track)],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-    bed_wav = WORKDIR / "bed.wav"
-    s0 = max(0.0, silence_drop_start)
-    s1 = max(s0 + 0.05, twist_hit_time)
-    fade_out_start = max(0.0, total_dur - 0.12)
-
-    filter_complex = (
-        f"aevalsrc='0.12*sin(2*PI*52*t)+0.07*sin(2*PI*78*t)':s=48000:d={total_dur:.3f},"
-        f"lowpass=f=145[drone];"
-        f"aevalsrc='0.18*sin(2*PI*56*t)*(exp(-18*mod(t,0.92))+0.50*exp(-18*mod(t+0.70,0.92)))':s=48000:d={total_dur:.3f},"
-        f"lowpass=f=125[hb];"
-        f"[drone][hb]amix=inputs=2:normalize=0,"
-        f"volume='if(between(t,{s0:.3f},{s1:.3f}),0,0.38)':eval=frame[bed_main];"
-        f"aevalsrc='0.65*sin(2*PI*46*t)*exp(-3.6*t)':s=48000:d=1.3,"
-        f"lowpass=f=110,adelay={int(round(s1*1000))}|{int(round(s1*1000))},"
-        f"apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[boom];"
-        f"[bed_main][boom]amix=inputs=2:normalize=0,aformat=channel_layouts=stereo[bg];"
-        f"[0:a]loudnorm=I=-15:TP=-1.5:LRA=9,asplit=2[v_sc][v_mix];"
-        f"[bg][v_sc]sidechaincompress=threshold=0.04:ratio=5:attack=15:release=200[bg_duck];"
-        f"[v_mix][bg_duck]amix=inputs=2:normalize=0,"
-        f"afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out_start:.3f}:d=0.10,"
-        f"alimiter=limit=0.95[outa]"
-    )
-
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(voice_track),
-            "-filter_complex",
-            filter_complex,
-            "-map",
-            "[outa]",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            str(bed_wav),
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-    ass_path = WORKDIR / "subs.ass"
-    build_ass_subtitles(story, timeline, ass_path)
-
-    final_mp4 = WORKDIR / "kahaani_loop_final.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(raw_video),
-            "-i",
-            str(bed_wav),
-            "-vf",
-            f"ass={ass_path}",
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "21",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            "-shortest",
-            str(final_mp4),
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        ["ffmpeg", "-y", "-i", str(raw_v), "-i", str(mix_wav), "-vf", f"ass={ass_p}", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(final_mp4)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
 
     cover_jpg = WORKDIR / "cover.jpg"
-    im = Image.open(WORKDIR / "scene_01.jpg").convert("RGB")
+    src_cover = first_anime_jpg if first_anime_jpg and first_anime_jpg.exists() else (WORKDIR / "ui_02_a.jpg")
+    im = Image.open(src_cover).convert("RGB") if src_cover.exists() else Image.new("RGB", (W, H), (20, 24, 34))
     draw = ImageDraw.Draw(im)
-    try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 68)
-    except Exception:
-        font = ImageFont.load_default()
-    title_txt = story.get("top_hook", story["title"]).upper()
-    bbox = draw.textbbox((0, 0), title_txt, font=font)
-    tw = bbox[2] - bbox[0]
-    tx = max(40, (W - tw) // 2)
-    ty = 310
+    font = find_font(66, bold=True)
+    txt = story.get("top_hook", story["title"]).upper()
+    bb = draw.textbbox((0, 0), txt, font=font)
+    tx, ty = max(40, (W - (bb[2] - bb[0])) // 2), 310
     for ox in (-4, 0, 4):
         for oy in (-4, 0, 4):
-            draw.text((tx + ox, ty + oy), title_txt, font=font, fill=(0, 0, 0))
-    draw.text((tx, ty), title_txt, font=font, fill=(255, 220, 60))
+            draw.text((tx + ox, ty + oy), txt, font=font, fill=(0, 0, 0))
+    draw.text((tx, ty), txt, font=font, fill=(255, 220, 60))
     im.save(cover_jpg, "JPEG", quality=92)
-
     return final_mp4, cover_jpg, total_dur
 
 
@@ -726,29 +654,14 @@ def _tg_post(url, data, file_tuple=None, timeout=180):
 
 def send_telegram(mp4_path: Path, cover_path: Path, story: dict, dur: float):
     base = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
-    _tg_post(
-        f"{base}/sendVideo",
-        {
-            "chat_id": TELEGRAM_CHAT_ID,
-            "caption": f"🎬 {story['title']} ({dur:.1f}s) | {story['mode']}",
-            "supports_streaming": "true",
-        },
-        ("video", mp4_path),
-        timeout=180,
-    )
-    _tg_post(
-        f"{base}/sendPhoto",
-        {"chat_id": TELEGRAM_CHAT_ID, "caption": "🖼️ IG Cover Frame"},
-        ("photo", cover_path),
-        timeout=60,
-    )
-    b1 = story["beats"][0]["hinglish_sub"]
-    b8 = story["beats"][7]["hinglish_sub"]
+    _tg_post(f"{base}/sendVideo", {"chat_id": TELEGRAM_CHAT_ID, "caption": f"🎬 {story['title']} ({dur:.1f}s) | Card: {story.get('card_type')}", "supports_streaming": "true"}, ("video", mp4_path), 180)
+    _tg_post(f"{base}/sendPhoto", {"chat_id": TELEGRAM_CHAT_ID, "caption": "🖼️ IG Cover Frame"}, ("photo", cover_path), 60)
+    b1, b8 = story["beats"][0]["hinglish_sub"], story["beats"][7]["hinglish_sub"]
     clues = "\n".join(f"• {c}" for c in story.get("clues", []))
     kit = (
-        f"🔁 [KAHAANI LOOP v5 — COPY-PASTE KIT]\n\n"
+        f"🔁 [KAHAANI LOOP v6 — COPY-PASTE KIT]\n\n"
         f"🔄 Loop QA:\n• End -> {b8}\n• 0:00 -> {b1}\n\n"
-        f"🕵️ Hidden Clues:\n{clues}\n\n"
+        f"🕵️ Clues:\n{clues}\n\n"
         f"📋 INSTAGRAM CAPTION:\n{story['caption']}\n\n"
         f"📌 PINNED COMMENT (30s baad pin kar):\n{story['pinned_comment']}"
     )
@@ -756,41 +669,14 @@ def send_telegram(mp4_path: Path, cover_path: Path, story: dict, dur: float):
     print("[ok] Sent Video + Cover + Kit to Telegram")
 
 
-def update_state(story: dict):
-    history = load_json(HISTORY_FILE, [])
-    history.append(
-        {
-            "date": NOW_IST.strftime("%Y-%m-%d"),
-            "title": story["title"],
-            "setting": story.get("setting", ""),
-            "twist_type": story.get("twist_type", ""),
-            "mode": story["mode"],
-        }
-    )
-    save_json(HISTORY_FILE, history[-60:])
-
-    if story["mode"] == "weekend_part1":
-        save_json(
-            SERIES_FILE,
-            {
-                "active": True,
-                "title": story["title"],
-                "setting": story.get("setting", ""),
-                "character_bible": story["character_bible"],
-                "beat1": story["beats"][0]["hinglish_sub"],
-                "beat8": story["beats"][7]["hinglish_sub"],
-            },
-        )
-    elif story["mode"] == "weekend_part2":
-        save_json(SERIES_FILE, {"active": False})
-
-
 def main():
-    print(f"=== Kahaani Loop v5 | {NOW_IST.strftime('%Y-%m-%d %H:%M IST')} ===")
+    print(f"=== Kahaani Loop v6 | {NOW_IST.strftime('%Y-%m-%d %H:%M IST')} ===")
     story = build_story()
     mp4, cover, dur = render_video(story)
     send_telegram(mp4, cover, story, dur)
-    update_state(story)
+    hist = load_json(HISTORY_FILE, [])
+    hist.append({"date": NOW_IST.strftime("%Y-%m-%d"), "title": story["title"], "setting": story.get("setting", ""), "card_type": story.get("card_type", "")})
+    save_json(HISTORY_FILE, hist[-60:])
     print(f"[DONE] {story['title']} ({dur:.1f}s)")
 
 

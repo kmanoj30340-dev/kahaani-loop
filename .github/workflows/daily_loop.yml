@@ -2,7 +2,7 @@ name: Kahaani Loop Daily 2D Reel
 
 on:
   schedule:
-    - cron: '30 13 * * *'
+    - cron: '30 8 * * *'
   workflow_dispatch:
 
 permissions:
