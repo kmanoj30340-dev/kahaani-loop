@@ -405,21 +405,21 @@ def build_apex_audio(voice_wav: Path, total_dur: float, twist_time: float, beat5
     subprocess.run([
         "ffmpeg", "-y",
         "-f", "lavfi", "-i",
-        f"aevalsrc=sin(2*PI*58*t)*exp(-14*mod(t,0.68))*0.38:d={hb_dur:.3f}:s=44100",
+        f"aevalsrc='sin(2*PI*58*t)*exp(-14*mod(t,0.68))*0.38':d={hb_dur:.3f}:s=44100",
         "-ar", "44100", "-ac", "2", str(hb),
     ], check=True)
 
     subprocess.run([
         "ffmpeg", "-y",
         "-f", "lavfi", "-i",
-        "aevalsrc=sin(2*PI*(115+220*pow(t/2.6,2))*t)*(t/2.6)*0.16:d=2.6:s=44100",
+        "aevalsrc='sin(2*PI*(115+220*pow(t/2.6,2))*t)*(t/2.6)*0.16':d=2.6:s=44100",
         "-ar", "44100", "-ac", "2", str(riser),
     ], check=True)
 
     subprocess.run([
         "ffmpeg", "-y",
         "-f", "lavfi", "-i",
-        "aevalsrc=(sin(2*PI*(98*exp(-3.4*t)+28)*t)*exp(-3.2*t)*0.82)+(sin(2*PI*3800*t)*exp(-2.8*t)*0.025):d=1.4:s=44100",
+        "aevalsrc='(sin(2*PI*(98*exp(-3.4*t)+28)*t)*exp(-3.2*t)*0.82)+(sin(2*PI*3800*t)*exp(-2.8*t)*0.025)':d=1.4:s=44100",
         "-ar", "44100", "-ac", "2", str(boom),
     ], check=True)
 
