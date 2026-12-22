@@ -703,49 +703,49 @@ def render_video(story: dict) -> tuple[Path, Path, float]:
     return final_mp4, cover_jpg, total_dur
 
 
+def _tg_post(url, data, file_tuple=None, timeout=180):
+    for attempt in range(1, 5):
+        try:
+            if file_tuple:
+                field, fpath = file_tuple
+                with open(fpath, "rb") as f:
+                    r = requests.post(url, data=data, files={field: f}, timeout=timeout)
+            else:
+                r = requests.post(url, data=data, timeout=timeout)
+            r.raise_for_status()
+            return r
+        except Exception as e:
+            print(f"[warn] Telegram try {attempt} err: {e}")
+            if attempt == 4:
+                raise
+            time.sleep(attempt * 5)
+
+
 def send_telegram(mp4_path: Path, cover_path: Path, story: dict, dur: float):
     base = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
-
-    with open(mp4_path, "rb") as vf:
-        r = requests.post(
-            f"{base}/sendVideo",
-            data={
-                "chat_id": TELEGRAM_CHAT_ID,
-                "caption": f"🎬 {story['title']} ({dur:.1f}s) | {story['mode']}",
-                "supports_streaming": "true",
-            },
-            files={"video": vf},
-            timeout=180,
-        )
-        r.raise_for_status()
-
-    with open(cover_path, "rb") as pf:
-        r = requests.post(
-            f"{base}/sendPhoto",
-            data={"chat_id": TELEGRAM_CHAT_ID, "caption": "🖼️ IG Cover Frame"},
-            files={"photo": pf},
-            timeout=60,
-        )
-        r.raise_for_status()
-
+    _tg_post(
+        f"{base}/sendVideo",
+        {"chat_id": TELEGRAM_CHAT_ID, "caption": f"🎬 {story['title']} ({dur:.1f}s) | {story['mode']}", "supports_streaming": "true"},
+        ("video", mp4_path),
+        timeout=180,
+    )
+    _tg_post(
+        f"{base}/sendPhoto",
+        {"chat_id": TELEGRAM_CHAT_ID, "caption": "🖼️ IG Cover Frame"},
+        ("photo", cover_path),
+        timeout=60,
+    )
     b1 = story["beats"][0]["hinglish_sub"]
     b8 = story["beats"][7]["hinglish_sub"]
     clues = "\n".join(f"• {c}" for c in story.get("clues", []))
     kit = (
         f"🔁 [KAHAANI LOOP v4 — COPY-PASTE KIT]\n\n"
-        f"🔄 Loop QA:\n"
-        f"• End -> {b8}\n"
-        f"• 0:00 -> {b1}\n\n"
+        f"🔄 Loop QA:\n• End -> {b8}\n• 0:00 -> {b1}\n\n"
         f"🕵️ Hidden Clues:\n{clues}\n\n"
         f"📋 INSTAGRAM CAPTION:\n{story['caption']}\n\n"
         f"📌 PINNED COMMENT (30s baad pin kar):\n{story['pinned_comment']}"
     )
-    r = requests.post(
-        f"{base}/sendMessage",
-        data={"chat_id": TELEGRAM_CHAT_ID, "text": kit},
-        timeout=30,
-    )
-    r.raise_for_status()
+    _tg_post(f"{base}/sendMessage", {"chat_id": TELEGRAM_CHAT_ID, "text": kit}, timeout=30)
     print("[ok] Sent Video + Cover + Kit to Telegram")
 
 
